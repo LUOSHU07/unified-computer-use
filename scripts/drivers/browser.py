@@ -72,15 +72,22 @@ def find_browser() -> str:
 
 
 class BrowserDriver:
-    def __init__(self, tmp_dir: str, headless: bool = True):
+    def __init__(self, tmp_dir: str, headless: bool = True, cdp_url: str | None = None):
         self.tmp_dir = tmp_dir
         os.makedirs(tmp_dir, exist_ok=True)
         # 默认 Temp 目录在受限环境里对 Node 驱动 mkdtemp 可能报 EPERM，改用受控目录
         os.environ["TMP"] = tmp_dir
         os.environ["TEMP"] = tmp_dir
         self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch(executable_path=find_browser(), headless=headless)
-        self._page = self._browser.new_page()
+        self._cdp_url = cdp_url
+        if cdp_url:
+            # 接管已运行的浏览器：连接其 DevTools 端口，不新开进程
+            self._browser = self._pw.chromium.connect_over_cdp(cdp_url)
+            pages = self._browser.contexts[0].pages if self._browser.contexts else []
+            self._page = pages[0] if pages else self._browser.new_page()
+        else:
+            self._browser = self._pw.chromium.launch(executable_path=find_browser(), headless=headless)
+            self._page = self._browser.new_page()
 
     # ---- 动作分发 ----
     def execute(self, a: Action) -> Observation:
@@ -149,5 +156,12 @@ class BrowserDriver:
         return self._page.locator(target)
 
     def close(self):
-        self._browser.close()
-        self._pw.stop()
+        try:
+            # 连接模式（CDP）下 Playwright 的 close() 只断开连接，不关闭远端浏览器
+            self._browser.close()
+        except Exception:
+            pass
+        try:
+            self._pw.stop()
+        except Exception:
+            pass

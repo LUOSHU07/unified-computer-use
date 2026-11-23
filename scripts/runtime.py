@@ -15,8 +15,8 @@ _HUMAN_TYPES = {"request_help", "borrow_confirm", "cooperate"}
 
 
 class UnifiedRuntime:
-    def __init__(self, work_dir: str, headless: bool = True):
-        self.browser = BrowserDriver(tmp_dir=f"{work_dir}/tmp", headless=headless)
+    def __init__(self, work_dir: str, headless: bool = True, cdp_url: str | None = None):
+        self.browser = BrowserDriver(tmp_dir=f"{work_dir}/tmp", headless=headless, cdp_url=cdp_url)
         self.desktop = DesktopDriver()
         self.human = HumanInTheLoop(work_dir)
 

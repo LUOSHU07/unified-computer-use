@@ -58,7 +58,7 @@ def _cmd_run(args) -> int:
         elif args.driver == "browser":
             d.setdefault("meta", {})["driver"] = "browser"
         a = action_from_dict(d)
-        rt = UnifiedRuntime(work_dir=args.workdir, headless=not args.headed)
+        rt = UnifiedRuntime(work_dir=args.workdir, headless=not args.headed, cdp_url=args.cdp_url)
         try:
             obs = rt.execute(a)
             return _emit_ok(observation_to_dict(obs))
@@ -71,7 +71,7 @@ def _cmd_run(args) -> int:
 def _cmd_serve(args) -> int:
     from daemon import serve
     try:
-        serve(args.port, args.workdir, headless=not args.headed)
+        serve(args.port, args.workdir, headless=not args.headed, cdp_url=args.cdp_url)
         return 0
     except Exception as e:
         return _emit_err(e)
@@ -118,6 +118,7 @@ def main(argv=None) -> int:
     r.add_argument("--driver", choices=["auto", "browser", "desktop"], default="auto")
     r.add_argument("--workdir", default=_default_workdir())
     r.add_argument("--headed", action="store_true", help="有头模式（默认无头）")
+    r.add_argument("--cdp", dest="cdp_url", default=None, help="接管已运行浏览器的 CDP 地址，如 http://localhost:9222")
     r.add_argument("--json", dest="json_str", default=None, help="动作 JSON 字符串")
     r.add_argument("file", nargs="?", default=None, help="动作 JSON 文件路径")
 
@@ -125,6 +126,7 @@ def main(argv=None) -> int:
     s.add_argument("--port", type=int, default=DEFAULT_PORT)
     s.add_argument("--workdir", default=_default_workdir())
     s.add_argument("--headed", action="store_true")
+    s.add_argument("--cdp", dest="cdp_url", default=None, help="接管已运行浏览器的 CDP 地址")
 
     c = sub.add_parser("call", help="向运行中的 daemon 发动作")
     c.add_argument("--port", type=int, default=DEFAULT_PORT)

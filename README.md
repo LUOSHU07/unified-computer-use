@@ -36,6 +36,17 @@ python scripts/ucu.py call --json '{"type":"snapshot"}'
 
 Output is always one JSON object on stdout: `{"ok":true,"observation":{...}}` or `{"ok":false,"error":"..."}` (exit 0/1). Any agent that can run a shell can drive it.
 
+## Take over a running browser (CDP)
+
+Attach to an already-running headed browser over the DevTools Protocol instead of launching a new one (`--cdp` works in both run and serve modes):
+
+```bash
+python scripts/ucu.py run --cdp http://localhost:9222 --json '{"type":"navigate","target":"https://example.com"}'
+python scripts/ucu.py serve --cdp http://localhost:9222 --port 52810
+```
+
+The target browser must have remote debugging enabled. Note Chrome/Edge **136+** ignore `--remote-debugging-*` on the default profile (use a separate `--user-data-dir`), and **144+** require a one-time Allow click. Disconnecting never closes the user's browser.
+
 ## Action protocol
 
 Twelve action types share one schema across browser and desktop. Full reference: [`references/action-protocol.md`](references/action-protocol.md).

@@ -40,8 +40,8 @@ def send_msg(conn: socket.socket, obj: dict) -> None:
     conn.sendall(struct.pack(">I", len(data)) + data)
 
 
-def serve(port: int, work_dir: str, headless: bool = True) -> None:
-    rt = UnifiedRuntime(work_dir, headless=headless)
+def serve(port: int, work_dir: str, headless: bool = True, cdp_url: str | None = None) -> None:
+    rt = UnifiedRuntime(work_dir, headless=headless, cdp_url=cdp_url)
     print(f"[ucu] daemon listening on 127.0.0.1:{port} (workdir={work_dir})", flush=True)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

@@ -49,6 +49,20 @@ echo '{"type":"snapshot"}' | python scripts/ucu.py run
    python scripts/ucu.py call --json '{"type":"snapshot"}'
    ```
 
+## 接管已打开的浏览器（CDP）
+
+用 `--cdp` 连接一个**已在运行**的浏览器（通过 DevTools Protocol），而不是新开一个进程，两种运行模式都支持：
+
+```bash
+# 先让目标浏览器开启远程调试（注意 Chrome/Edge 136+ 对默认 profile 的限制）
+# 目标浏览器需以独立 user-data-dir 启动，或在 chrome://inspect 勾选 + 授权
+python scripts/ucu.py run --cdp http://localhost:9222 --json '{"type":"navigate","target":"https://example.com"}'
+python scripts/ucu.py serve --cdp http://localhost:9222 --port 52810   # daemon 常驻接管
+```
+
+- 连接模式下 `close()` 只断开连接，**不会关闭**用户自己的浏览器。
+- Chrome/Edge **136+** 忽略指向默认 profile 的 remote-debugging 开关；**144+** 每次连接需人工在浏览器里点 Allow。要无声接管登录态，用 `--user-data-dir` 复制 profile 启动。
+
 ## 安全规则（必须遵守）
 
 - **borrow_confirm 默认拒绝**：操作真实窗口/标签页前先 `borrow_confirm`，未显式 allow 即 `PermissionError`。

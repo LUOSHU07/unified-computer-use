@@ -52,6 +52,7 @@ if r.returncode != 0 or '"ok": true' not in r.stdout:
 print("CLI doctor: OK")
 
 r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "ucu.py"), "run",
+                    "--workdir", work,
                     "--json", '{"type":"evaluate","value":"1+1"}'],
                    capture_output=True, text=True, encoding="utf-8")
 out = json.loads(r.stdout)
