@@ -5,28 +5,14 @@
 from __future__ import annotations
 
 import os
+import re
 
 from playwright.sync_api import sync_playwright
 
 from protocol import Action, Observation, Ref
 
-# 与 snapshot 共用的可交互元素枚举（JS 表达式）
-_JS_ENUM = """
-() => {
-  const sels = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="checkbox"]';
-  const els = Array.from(document.querySelectorAll(sels)).filter(e => {
-    const r = e.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  });
-  return els.slice(0, 40).map(e => ({
-    tag: e.tagName.toLowerCase(),
-    role: e.getAttribute('role') || '',
-    name: (e.getAttribute('aria-label') || e.innerText || e.placeholder || e.getAttribute('name') || '').trim().slice(0, 40),
-    type: e.getAttribute('type') || '',
-    id: e.id || ''
-  }));
-}
-"""
+_SELECTOR = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="checkbox"]'
+_ROLE_TARGET = re.compile(r"^role=([a-zA-Z0-9_-]+)(?:\s+name=(.+))?$")
 
 _CANDIDATE_PATHS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -80,6 +66,8 @@ class BrowserDriver:
         os.environ["TEMP"] = tmp_dir
         self._pw = sync_playwright().start()
         self._cdp_url = cdp_url
+        # snapshot 时保存实际 ElementHandle；导航后失效，避免 DOM 变化导致序号误点
+        self._ref_elements = []
         if cdp_url:
             # 接管已运行的浏览器：连接其 DevTools 端口，不新开进程
             self._browser = self._pw.chromium.connect_over_cdp(cdp_url)
@@ -95,6 +83,8 @@ class BrowserDriver:
             "navigate": self._navigate,
             "click": self._click,
             "fill": self._fill,
+            "read": self._read,
+            "press": self._press,
             "screenshot": self._screenshot,
             "snapshot": self._snapshot,
             "evaluate": self._evaluate,
@@ -105,8 +95,17 @@ class BrowserDriver:
         return fn(a)
 
     # ---- 各动作实现 ----
+    def _clear_refs(self):
+        refs, self._ref_elements = self._ref_elements, []
+        for el in refs:
+            try:
+                el.dispose()
+            except Exception:
+                pass
+
     def _navigate(self, a: Action) -> Observation:
         self._page.goto(a.target, timeout=30000)
+        self._clear_refs()  # 新页面中的 @eN 必须重新 snapshot，不能按序号复用
         return Observation(kind="text", text=self._page.title(), meta={"url": self._page.url})
 
     def _click(self, a: Action) -> Observation:
@@ -117,19 +116,59 @@ class BrowserDriver:
         self._resolve(a.target).fill(a.value)
         return Observation(kind="text", text=f"filled {a.target}")
 
+    def _read(self, a: Action) -> Observation:
+        if not a.target:
+            return Observation(kind="text", text=self._page.title())
+        el = self._resolve(a.target)
+        try:
+            text = el.inner_text()
+        except Exception:
+            # 元素 detach、执行上下文销毁等错误必须继续可见，不能伪报空字符串。
+            text = el.input_value()
+        if not text:
+            text = el.input_value()
+        return Observation(kind="text", text=text)
+
+    def _press(self, a: Action) -> Observation:
+        if not a.value:
+            raise ValueError("press 需要 value，例如 Control+A 或 Enter")
+        self._page.keyboard.press(a.value)
+        return Observation(kind="text", text=f"pressed {a.value}")
+
     def _screenshot(self, a: Action) -> Observation:
         path = a.artifact or os.path.join(self.tmp_dir, "shot.png")
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self._page.screenshot(path=path)
         return Observation(kind="screenshot", artifact=path)
 
     def _snapshot(self, a: Action) -> Observation:
-        items = self._page.evaluate(_JS_ENUM)
-        refs = [
-            Ref(id=f"@e{i+1}", kind=it["role"] or it["tag"], name=it["name"], extra={"tag": it["tag"], "type": it["type"]})
-            for i, it in enumerate(items)
-        ]
+        self._clear_refs()
+        refs = []
+        locator = self._page.locator(_SELECTOR)
+        for i in range(locator.count()):
+            el = locator.nth(i).element_handle()
+            keep = False
+            try:
+                if not el.is_visible():
+                    continue
+                info = el.evaluate("""e => ({
+                    tag: e.tagName.toLowerCase(),
+                    role: e.getAttribute('role') || '',
+                    name: (e.getAttribute('aria-label') || e.innerText || e.placeholder || e.getAttribute('name') || '').trim().slice(0, 40),
+                    type: e.getAttribute('type') || ''
+                })""")
+                self._ref_elements.append(el)
+                keep = True
+                refs.append(Ref(id=f"@e{len(refs)+1}", kind=info["role"] or info["tag"],
+                                name=info["name"], extra={"tag": info["tag"], "type": info["type"]}))
+                if len(refs) >= 40:
+                    break
+            finally:
+                if not keep:
+                    el.dispose()
         text = "\n".join(f"[{i+1}] {r.kind} {r.name}" for i, r in enumerate(refs))
-        return Observation(kind="snapshot", text=text, refs=refs, meta={"count": len(refs)})
+        return Observation(kind="snapshot", text=text, refs=refs,
+                           meta={"count": len(refs), "ref_scope": "snapshot"})
 
     def _evaluate(self, a: Action) -> Observation:
         val = self._page.evaluate(a.value)
@@ -137,25 +176,22 @@ class BrowserDriver:
 
     # ---- 定位：@eN 引用 / CSS / role= 语义定位器 ----
     def _resolve(self, target: str):
+        if not target:
+            raise ValueError("该动作需要 target")
         if target.startswith("@e"):
             idx = int(target[2:]) - 1
-            handle = self._page.evaluate_handle(
-                f"""() => {{
-                  const sels = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="checkbox"]';
-                  const els = Array.from(document.querySelectorAll(sels)).filter(e => {{
-                    const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0;
-                  }});
-                  return els[{idx}] || null;
-                }}"""
-            )
-            el = handle.as_element()
-            if el is None:
-                raise ValueError(f"引用 {target} 无对应元素")
-            return el
-        # role=name=... 语义定位器 或 原生 CSS 选择器，均交给 Playwright locator
+            if idx < 0 or idx >= len(self._ref_elements):
+                raise ValueError(f"引用 {target} 已失效或不存在，请重新 snapshot")
+            return self._ref_elements[idx]
+        # 文档约定 `role=button name=保存`；其余合法 Playwright selector 原样传递。
+        match = _ROLE_TARGET.match(target)
+        if match:
+            role, name = match.groups()
+            return self._page.get_by_role(role, name=name)
         return self._page.locator(target)
 
     def close(self):
+        self._clear_refs()
         try:
             # 连接模式（CDP）下 Playwright 的 close() 只断开连接，不关闭远端浏览器
             self._browser.close()

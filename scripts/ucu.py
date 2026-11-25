@@ -106,8 +106,9 @@ def _cmd_doctor(args) -> int:
         checks.append(("browser", find_browser()))
     except Exception as e:
         checks.append(("browser", f"MISSING ({e})"))
-    print(json.dumps({"ok": True, "checks": checks}, ensure_ascii=False))
-    return 0
+    ok = all(not value.startswith("MISSING") for _, value in checks)
+    print(json.dumps({"ok": ok, "checks": checks}, ensure_ascii=False))
+    return 0 if ok else 1
 
 
 def main(argv=None) -> int:

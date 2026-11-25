@@ -29,13 +29,18 @@ print("协议往返: OK")
 
 # 2. 运行时 e2e：浏览器读标题 → 记事本写入 → 读回一致
 from runtime import UnifiedRuntime
-subprocess.run(["taskkill", "/F", "/IM", "Notepad.exe"], capture_output=True)
+# 不批量结束用户已有的 Notepad；用唯一文件名＋精确窗口标题隔离测试文档。
 work = os.path.join(SCRIPTS, "..", ".ucu-verify")
 rt = UnifiedRuntime(work_dir=work, headless=True)
 try:
     title = rt.execute(Action(type="navigate", target="data:text/html,<title>ucu-verify-title</title>")).text
+    note_name = f"ucu-verify-{os.getpid()}.txt"
+    note_path = os.path.join(work, note_name)
+    with open(note_path, "w", encoding="utf-8"):
+        pass
     rt.execute(Action(type="navigate", target=r"C:\Windows\System32\notepad.exe",
-                      meta={"driver": "desktop", "class_name": "Notepad"}))
+                      meta={"driver": "desktop", "class_name": "Notepad", "allow_reuse": True,
+                            "args": [note_path], "window_name": f"{note_name} - Notepad"}))
     rt.execute(Action(type="fill", value=title, meta={"driver": "desktop"}))
     read_back = rt.execute(Action(type="read", meta={"driver": "desktop"})).text
     if read_back != title:
@@ -47,7 +52,9 @@ finally:
 # 3. CLI 冒烟
 r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "ucu.py"), "doctor"],
                    capture_output=True, text=True, encoding="utf-8")
-if r.returncode != 0 or '"ok": true' not in r.stdout:
+doctor = json.loads(r.stdout or "{}")
+if (r.returncode != 0 or not doctor.get("ok")
+        or any(v.startswith("MISSING") for _, v in doctor.get("checks", []))):
     fail(f"ucu doctor 失败: {r.stdout}{r.stderr}")
 print("CLI doctor: OK")
 
