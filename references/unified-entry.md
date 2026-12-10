@@ -10,7 +10,7 @@
 | `unified-computer-use` | Bohrium / Codex / dsh / WorkBuddy / Hermes 的 skills 根 | **统一入口**：浏览器(bsk) + Windows 桌面(UIA)，一套 Action/Observation 协议 |
 | `computer-use` | `D:\Agent\skills\computer-use` | 后台桌面驱动（cua-driver）的**行为参照**，不作为默认入口 |
 | `desktop-app-control` | `D:\Agent\.codex\skills` | 桌面操作的**交互纪律**来源（分步、可回退） |
-| `browser-automation-cdp` | `<user-home>\.workbuddy\skills` | **批量采集落盘**场景可用（JSON/CSV、登录态监控） |
+| `browser-automation-cdp` | `<skills>/browser-automation-cdp` | **批量采集落盘**场景可用（JSON/CSV、登录态监控） |
 | `playwright` / `playwright-interactive` | `D:\Agent\.codex\skills` | 需要 Playwright 原生 API 的脚本任务 |
 
 ## 2. 已并入统一入口的做法
@@ -48,7 +48,9 @@
 
 ```python
 import sys
-sys.path.insert(0, r"<user-home>\.bohrium\skills\unified-computer-use\scripts")
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".bohrium/skills/unified-computer-use/scripts"))
 from drivers.guard import refusal_reason, UnsafeNavigationError
 
 reason = refusal_reason(url)

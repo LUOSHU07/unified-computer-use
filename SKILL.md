@@ -95,7 +95,7 @@ python scripts/ucu.py serve --cdp http://localhost:9222 --port 52810   # daemon 
 `ucu session` 打开**可见浏览器**常驻，逐行 JSON 动作 → 观察。人工有两种协作方式：
 
 ```bash
-python scripts/ucu.py session --workdir <workdir>\ucu-session   # 默认有头；--headless 关掉
+python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headless 关掉
 # 就绪后 stdout 输出 {"event":"ready","headed":true,"workdir":...,"hre":...}
 {"type":"navigate","target":"https://example.com"}
 {"type":"snapshot"}

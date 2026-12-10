@@ -7,7 +7,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-RES = r"<workdir>\bohrium\unified-computer-use\benchmarks\results"
+RES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 

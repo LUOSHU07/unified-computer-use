@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 from drivers.bsk import BskDriver
 from protocol import Action
 
-WORK = r"<workdir>\.bench-bsk"
+WORK = os.path.join(HERE, ".work-bsk")
 os.makedirs(WORK, exist_ok=True)
 
 INDEX = """<!doctype html><title>bench</title>

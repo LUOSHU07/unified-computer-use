@@ -25,7 +25,7 @@ from protocol import Action  # noqa: E402
 
 BSK = r"D:\Agent\bsk\bsk.exe"
 ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 5
-OUT = Path(r"<workdir>\.probe-bsk\shots")
+OUT = Path(__file__).resolve().parent / "results" / "screenshot"
 
 
 def png_size(path: str) -> tuple[int, int]:

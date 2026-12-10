@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -25,8 +26,8 @@ from drivers.bsk import (BskBlockedError, BskDriver, BskError,  # noqa: E402
                          BskStaleRefError)
 from protocol import Action  # noqa: E402
 
-BSK = r"D:\Agent\bsk\bsk.exe"
-TMP = r"<workdir>\.bench-bsk"
+BSK = os.environ.get("BSK_EXE", r"D:\Agent\bsk\bsk.exe")
+TMP = os.path.join(tempfile.gettempdir(), "ucu-test-bsk-boundary")
 
 PAGES = {
     "/form": """<!doctype html><title>form</title>
