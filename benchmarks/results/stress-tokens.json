@@ -1,0 +1,115 @@
+{
+  "stage": "tokens",
+  "n": 1,
+  "unit": "tokens",
+  "metrics": {},
+  "detail": {
+    "stage": "tokens",
+    "unit": "tokens(cl100k_base)",
+    "pages": {
+      "small": {
+        "bsk": {
+          "refs": 49,
+          "vom_tokens": 526,
+          "vom_chars": 1436,
+          "envelope_tokens": 2272,
+          "raw_dom_tokens": 1724,
+          "tokens_per_ref": 10.7,
+          "capped200_tokens": 176,
+          "capped200_refs": 14,
+          "capped_truncated": true,
+          "step_raw_tokens": 1010,
+          "step_driver_tokens": 526,
+          "unchanged_envelope_tokens": 23,
+          "screenshot": {
+            "width": 1893,
+            "height": 847,
+            "bytes": 23260,
+            "est_image_tokens": 1360
+          }
+        },
+        "playwright": {
+          "refs": 40,
+          "vom_tokens": 317,
+          "vom_chars": 857,
+          "envelope_tokens": 1686,
+          "raw_dom_tokens": 750,
+          "tokens_per_ref": 7.9,
+          "unchanged_envelope_tokens": 52,
+          "unchanged_flag": true,
+          "screenshot": {
+            "width": 1280,
+            "height": 720,
+            "bytes": 15535,
+            "est_image_tokens": 1020
+          }
+        }
+      },
+      "real": {
+        "bsk": {
+          "refs": 75,
+          "vom_tokens": 2159,
+          "vom_chars": 6180,
+          "envelope_tokens": 4935,
+          "raw_dom_tokens": 2799,
+          "tokens_per_ref": 28.8,
+          "capped200_tokens": 147,
+          "capped200_refs": 10,
+          "capped_truncated": true,
+          "step_raw_tokens": 2813,
+          "step_driver_tokens": 685,
+          "unchanged_envelope_tokens": 23,
+          "screenshot": {
+            "width": 1893,
+            "height": 847,
+            "bytes": 122980,
+            "est_image_tokens": 1360
+          }
+        },
+        "playwright": {
+          "refs": 40,
+          "vom_tokens": 322,
+          "vom_chars": 760,
+          "envelope_tokens": 1683,
+          "raw_dom_tokens": 1799,
+          "tokens_per_ref": 8.1,
+          "unchanged_envelope_tokens": 52,
+          "unchanged_flag": true,
+          "screenshot": {
+            "width": 1280,
+            "height": 720,
+            "bytes": 57294,
+            "est_image_tokens": 1020
+          }
+        }
+      }
+    },
+    "action_payload_tokens": {
+      "click": 11,
+      "fill": 15,
+      "snapshot": 5
+    },
+    "task_projection_10_steps": {
+      "small/bsk": {
+        "A_每步全量重读": 22720,
+        "B_首次全量+9次未变化": 2479,
+        "saved_pct": 89.1
+      },
+      "small/playwright": {
+        "A_每步全量重读": 16860,
+        "B_首次全量+9次未变化": 2154,
+        "saved_pct": 87.2
+      },
+      "real/bsk": {
+        "A_每步全量重读": 49350,
+        "B_首次全量+9次未变化": 5142,
+        "saved_pct": 89.6
+      },
+      "real/playwright": {
+        "A_每步全量重读": 16830,
+        "B_首次全量+9次未变化": 2151,
+        "saved_pct": 87.2
+      }
+    }
+  }
+}

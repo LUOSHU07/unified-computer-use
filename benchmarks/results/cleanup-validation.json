@@ -1,0 +1,4 @@
+{
+  "forced_kill_wait": "terminate→timeout→kill→wait(5) 已执行",
+  "desktop_exception_cleanup": "异常传播且已关闭唯一测试窗口: ucu-perf-2bc7535eb0564cbf99a1df362c063671.txt - Notepad"
+}

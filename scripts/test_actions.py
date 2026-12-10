@@ -1,5 +1,6 @@
 """动作覆盖与关键边界实测。exit 0 = 全部通过；exit 1 = 有失败。"""
 import contextlib
+import glob
 import io
 import json
 import os
@@ -89,26 +90,41 @@ def browser_suite(rt):
     except ValueError as e:
         assert "重新 snapshot" in str(e), str(e)
 
-    # 预留能力要明确失败，不能伪报成功。
-    try:
-        rt.execute(Action(type="observe"))
-        raise AssertionError("observe 被错误实现为成功")
-    except ValueError as e:
-        assert "不支持动作" in str(e), str(e)
+    # observe 已实现为结构化优先 + 视觉兜底；详细边界见 test_vision_fallback.py。
+    rt.execute(Action(type="navigate", target="data:text/html,<input><button>B</button>"))
+    obs = rt.execute(Action(type="observe"))
+    assert obs.kind == "snapshot" and obs.meta["needs_vision"] is False, obs.meta
 
 
 def human_suite(rt):
+    hre = os.path.join(WORK, "hre")
+    for f in glob.glob(os.path.join(hre, "*.json")):  # 清理上次残留，保证计数可复现
+        os.remove(f)
+    rt.control.handoff("agent")  # 复位控制权
+    # borrow/request_help 走文件门：无响应超时 fail-closed。
+    for action in (
+        Action(type="borrow_confirm", target="edge"),
+        Action(type="request_help", value="test-human-help"),
+    ):
+        action.meta = {"timeout": 0.3}
+        try:
+            rt.execute(action)
+            raise AssertionError(f"{action.type} 未超时 fail-closed")
+        except TimeoutError:
+            pass
+    # cooperate 走控制权通道：agent 让出控制权，无交还则超时，控制权仍在人工。
     try:
-        rt.execute(Action(type="borrow_confirm", target="edge"))
-        raise AssertionError("borrow_confirm 默认未拒绝")
-    except PermissionError:
+        rt.execute(Action(type="cooperate", value="shared-session", meta={"timeout": 0.3}))
+        raise AssertionError("cooperate 未超时 fail-closed")
+    except TimeoutError:
         pass
-    granted = rt.execute(Action(type="borrow_confirm", target="edge", meta={"allow": True}))
-    assert "granted" in granted.text
-    help_obs = rt.execute(Action(type="request_help", value="test-human-help"))
-    assert help_obs.artifact and open(help_obs.artifact, encoding="utf-8").read() == "test-human-help"
-    coop = rt.execute(Action(type="cooperate", value="shared-session"))
-    assert coop.kind == "cooperate" and coop.text == "shared-session"
+    assert rt.control.state() == "human", rt.control.state()
+    rt.control.handoff("agent")  # 复位，避免影响后续 browser 动作
+    # 文件门只有 borrow/request_help 落盘请求；cooperate 走控制权通道，不写 req 文件。
+    reqs = glob.glob(os.path.join(hre, "req_*.json"))
+    assert len(reqs) == 2, reqs
+    types = {json.load(open(p, encoding="utf-8"))["type"] for p in reqs}
+    assert types == {"borrow_confirm", "request_help"}, types
 
 
 def desktop_suite(rt):
@@ -116,9 +132,13 @@ def desktop_suite(rt):
     note_path = os.path.join(WORK, note_name)
     with open(note_path, "w", encoding="utf-8"):
         pass  # 测试专用空文件；不触碰用户恢复的 Notepad 会话或已有文档。
-    rt.execute(Action(type="navigate", target=r"C:\Windows\System32\notepad.exe",
-                      meta={"driver": "desktop", "class_name": "Notepad", "allow_reuse": True,
-                            "args": [note_path], "window_name": f"{note_name} - Notepad"}))
+    launch = rt.execute(Action(type="navigate", target=r"C:\Windows\System32\notepad.exe",
+                               meta={"driver": "desktop", "class_name": "Notepad", "allow_reuse": True,
+                                     "args": [note_path], "window_name": f"{note_name} - Notepad"}))
+    # 绑定方式必须显式可查：pid / pid-child（进程身份可证）或
+    # confirmed-exe-title（Win11 单实例记事本复用已有窗口时，标题=唯一文件名 + 同 exe + 唯一）。
+    assert launch.meta.get("binding") in ("pid", "pid-child", "confirmed-exe-title"), launch.meta
+    assert "owns_window" in launch.meta, launch.meta
     rt.execute(Action(type="fill", value="ucu-desktop-actions", meta={"driver": "desktop"}))
     back = rt.execute(Action(type="read", meta={"driver": "desktop"}))
     expect_label(back, "ucu-desktop-actions", "desktop read")

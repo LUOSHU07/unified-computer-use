@@ -1,0 +1,27 @@
+{
+  "rounds": 25,
+  "steps": 226,
+  "elapsed_s": 116.6,
+  "steps_per_s": 1.94,
+  "errors": 0,
+  "error_detail": [],
+  "recovered_sessions": 1,
+  "server_rows": 25,
+  "final_ok": true,
+  "latency_ms": {
+    "p50": 250.6,
+    "p95": 1093.5,
+    "max": 3651.7,
+    "mean": 437.7
+  },
+  "tokens_driver_side": 114707,
+  "tokens_per_step": 507.6,
+  "daemon_rss_mb": {
+    "start": 20,
+    "end": 20
+  },
+  "edge_windows": {
+    "start": 3,
+    "end": 4
+  }
+}

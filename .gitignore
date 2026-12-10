@@ -4,3 +4,10 @@ __pycache__/
 .ucu-daemon-test/
 tmp/
 *.log
+
+# 测试产物：单张截图与运行日志不入库，报告汇总图保留
+benchmarks/results/*-screenshot-*.png
+benchmarks/results/daemon-*.log
+
+# 环境变量未展开时误建的目录（历史遗留，勿提交）
+%SystemDrive%/

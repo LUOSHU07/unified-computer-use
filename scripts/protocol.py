@@ -19,7 +19,7 @@ ACTION_TYPES = {
     "press",          # 键盘按键 value（组合键）
     "screenshot",     # 截图到 artifact
     "snapshot",       # 产出带 @eN 引用的可交互快照
-    "observe",        # 产出语义化 VOM 观察（含感知探针）
+    "observe",        # 结构化优先观察，结构化不足时视觉兜底（截图）
     "evaluate",       # 浏览器：执行 JS；桌面：执行 PowerShell/查询
     "request_help",   # 请求人工完成页面内步骤（验证码/登录）
     "borrow_confirm", # 借用现有窗口/标签页前的人工确认门
@@ -130,8 +130,8 @@ def request_help(prompt: str) -> Action:
     return Action(type="request_help", value=prompt)
 
 
-def borrow_confirm(target: str, allow: bool = False) -> Action:
-    return Action(type="borrow_confirm", target=target, meta={"allow": allow})
+def borrow_confirm(target: str) -> Action:
+    return Action(type="borrow_confirm", target=target)
 
 
 def cooperate(context: str) -> Action:

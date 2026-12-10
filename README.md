@@ -17,7 +17,9 @@ One CLI (`scripts/ucu.py`) and one protocol (`scripts/protocol.py`) cover both b
 powershell -ExecutionPolicy Bypass -File scripts/install.ps1
 ```
 
-Requires Python 3.10+, `playwright`, and (for desktop) `uiautomation` on Windows. The browser driver auto-detects system Edge/Chrome — no browser download needed.
+Requires Python 3.10+, `playwright>=1.65`, and (for desktop) `uiautomation` on Windows. The browser driver auto-detects system Edge/Chrome — no browser download needed.
+
+`playwright>=1.65` is not a stylistic pin: `@eN` element refs resolve through `Page.get_by_ref`, which is absent in 1.62.0 (measured) and present in 1.65.1 (measured). Below that floor every `@eN` action fails. `ucu doctor` probes the capability rather than only importing the package, so a too-old install reports `MISSING get_by_ref` with the upgrade command and exits 1.
 
 ## Usage
 
@@ -61,3 +63,9 @@ python scripts/test_actions.py  # action coverage + stale refs + desktop window 
 ```
 
 Known limits, desktop window-binding behavior, and the evidence-based comparison with Playwright CLI, agent-browser, browser-use, visual computer-use APIs, UFO, and RPA platforms are documented in [`references/market-comparison.md`](references/market-comparison.md). The loopback daemon has no authentication; run it only on a trusted local host.
+
+Desktop UIA runs into a recurring set of locator traps that cost whole rounds of ineffective clicking — same-named toolbar icon vs in-page control, coordinates outside the viewport, Electron apps sharing the browser's window class name. They are written up with working code in [`references/desktop-uia-pitfalls.md`](references/desktop-uia-pitfalls.md); read it before writing desktop automation.
+
+## Performance note
+
+The `bsk` backend's `screenshot` carries a fixed ~2 s overhead independent of page content (blank page 1990 ms, content page 2001 ms), while the same page costs ~174 ms through the Playwright backend. It is not bandwidth, encoding, window focus, or the CLI path — the cost sits inside the extension's capture chain, and no CLI flag bypasses it (`--timeout` is a required dependency of `--full-page`). For screenshot-heavy work use `--driver browser` or `--cdp`. Details and the full exclusion chain: `SKILL.md` and [`HANDOFF-2026-12-10-REPLY.md`](HANDOFF-2026-12-10-REPLY.md).

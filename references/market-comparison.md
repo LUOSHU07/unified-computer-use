@@ -29,9 +29,9 @@
 
 | 域 | 已实测支持 | 明确不支持/未验证 |
 |---|---|---|
-| 浏览器 | `navigate/click/fill/read/press/snapshot/evaluate/screenshot` | `observe` 未实现；快照仅有限选择器、最多 40 个可见元素，不是完整无障碍树 |
+| 浏览器 | `navigate/click/fill/read/press/snapshot/observe/evaluate/screenshot` | 快照基于无障碍树 `aria_snapshot`，最多 40 个可动作角色；canvas/无标签控件靠 `observe` 视觉兜底；Shadow DOM/跨域 iframe 未验证 |
 | Windows 桌面 | `navigate(启动并绑定新窗口)/click/fill/read/snapshot` | `press/screenshot/evaluate/observe` 未实现；仅 UIA 可用控件，未完成通用应用适配矩阵 |
-| 人机协作 | 三种协议原语；`request_help` 落盘、`borrow_confirm` 用 `meta.allow` 裁决、`cooperate` 返回上下文 | 没有实时阻塞授权 UI；`borrow_confirm` 不会自动拦截 `--cdp` 或其他路径 |
+| 人机协作 | 三种协议原语；**问答门**（`request_help`/`borrow_confirm` 文件 req/res + `ucu answer`）与**控制权通道**（`ucu handoff --to human|agent` 随时接管/交还、`cooperate` 让出）；agent 变更动作接管期间自动阻塞 | 没有图形化授权 UI；`borrow_confirm` 不会自动拦截 `--cdp` 或其他路径 |
 | 接入方式 | 单次 `run`、常驻 `serve/call`、CDP 接管、JSON stdout | daemon 无认证；不可在不受信本机暴露；暂无原生 MCP 适配 |
 
 ## 4. 可保留的差异与继续投入方向

@@ -10,23 +10,52 @@ from protocol import Action, Observation
 from drivers.browser import BrowserDriver
 from drivers.desktop import DesktopDriver
 from human import HumanInTheLoop
+from control import ControlChannel
 
 _HUMAN_TYPES = {"request_help", "borrow_confirm", "cooperate"}
+# 浏览器变更型动作：人工接管时阻塞，交还后失效旧快照。
+_MUTATING_BROWSER = {"navigate", "click", "fill", "press"}
 
 
 class UnifiedRuntime:
     def __init__(self, work_dir: str, headless: bool = True, cdp_url: str | None = None):
+        self.work_dir = work_dir
         self.browser = BrowserDriver(tmp_dir=f"{work_dir}/tmp", headless=headless, cdp_url=cdp_url)
         self.desktop = DesktopDriver()
-        self.human = HumanInTheLoop(work_dir)
+        self.control = ControlChannel(work_dir)
+        self.human = HumanInTheLoop(work_dir, control=self.control)
+        self._bsk = None
+
+    def _bsk_driver(self):
+        if self._bsk is None:
+            from drivers.bsk import BskDriver
+            # 窗口策略由 UUC_BSK_WINDOW_MODE 控制：borrow/auto 优先借用用户标签页，
+            # own 只用自有 Agent Window（详见 references/window-modes.md）。
+            self._bsk = BskDriver(tmp_dir=f"{self.work_dir}/tmp")
+        return self._bsk
+
+    def attach_bsk_page(self, url: str, tab_id=None, prefer_borrow: bool | None = None) -> dict:
+        """按窗口策略取得可操作页面；借用需用户在浏览器确认，未确认则自动降级。"""
+        return self._bsk_driver().attach_page(url, tab_id=tab_id,
+                                              prefer_borrow=prefer_borrow)
 
     def execute(self, a: Action) -> Observation:
         if a.type in _HUMAN_TYPES:
             return self.human.execute(a)
-        if a.meta.get("driver") == "desktop":
+        driver = a.meta.get("driver")
+        if driver == "desktop":
             return self.desktop.execute(a)
+        if driver == "bsk":
+            return self._bsk_driver().execute(a)
+        # 浏览器（Playwright 兜底）变更型动作前检查控制权：人工接管时阻塞；交还后失效旧快照。
+        if a.type in _MUTATING_BROWSER:
+            waited, _ = self.control.wait_agent(timeout=float(a.meta.get("control_timeout", 300)))
+            if waited:
+                self.browser.invalidate_snapshot()
         return self.browser.execute(a)
 
     def close(self):
         self.browser.close()
         self.desktop.close()
+        if self._bsk is not None:
+            self._bsk.close()

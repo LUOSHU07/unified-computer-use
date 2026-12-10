@@ -14,18 +14,37 @@ JSON 字段：`type`（必填）、`target`、`value`、`artifact`、`meta`。
 | `read` | 可选 | — | 无 target 返回标题；有 target 读元素文本/输入值 | 读控件 ValuePattern 文本，非编辑控件回退到无障碍名称 |
 | `press` | — | 组合键 | 键盘组合键 | 键盘组合键（预留，未实现） |
 | `screenshot` | — | — | 截图到 `artifact` 路径 | （预留，未实现） |
-| `snapshot` | — | — | 最多 40 个可见交互元素，保存其 ElementHandle | 递归枚举最多 50 个支持类型的控件（深度≤15） |
-| `observe` | — | — | 语义化 VOM 观察（**预留，未实现**） | （预留，未实现） |
+| `snapshot` | — | — | 无障碍树快照（`aria_snapshot`），最多 40 个可动作角色；`@eN` 经 `get_by_ref` 惰性重解析，不持有 ElementHandle。返回 `meta.version`；`meta.cache=true` 时树未变只回 `meta.unchanged=true` 不重发整树 | 递归枚举最多 50 个支持类型的控件（深度≤15） |
+| `observe` | — | — | 结构化优先观察：结构化足够返回 `kind=snapshot` + `@eN`；结构化不足（canvas 主导 / 无交互元素 / `meta.force_vision=true`）截图兜底返回 `kind=screenshot`，`meta.observation_source`/`decision_reason` 标注原因 | （预留，未实现） |
 | `evaluate` | — | JS | 执行 JS 返回结果 | （预留，未实现） |
-| `request_help` | — | 提示语 | 请求人工完成页面步骤 | 同左 |
-| `borrow_confirm` | 目标 | — | 借用标签页前确认门 | 借用窗口前确认门 |
-| `cooperate` | — | 上下文 | 人机同窗口协同 | 同左 |
+| `request_help` | — | 提示语 | 落盘请求并阻塞等待人工应答；`approve` 返回人工说明（kind=help），`deny` 抛 PermissionError | 同左 |
+| `borrow_confirm` | 目标 | — | 借用标签页前阻塞确认门；`approve` 放行，`deny`/超时 fail-closed | 借用窗口前确认门 |
+| `cooperate` | — | 上下文 | 主动让出控制权给人工（等效 `ucu handoff --to human`），阻塞至人工 `handoff --to agent`，返回其 note（kind=cooperate） | 同左 |
+
+人工协作两通道：
+
+- **问答门**：`request_help`/`borrow_confirm` 写 `<workdir>/hre/req_<id>.json`，人工用 `ucu answer --id <id> --decision approve|deny [--text ...]` 应答。
+- **控制权通道**：`ucu handoff --to human|agent` 随时接管/交还（状态存 `<workdir>/control.json`）；agent 的变更型动作（navigate/click/fill/press）在人工接管时自动阻塞，交还后失效旧快照，只读动作不受影响。
+
+两者等待上限均 `meta.timeout`（秒，默认 300），超时/拒绝一律 fail-closed。
 
 ### 路由（`meta.driver`）
 
-- `meta.driver == "desktop"` → 桌面驱动；其余（缺省）→ 浏览器驱动。
+- `meta.driver == "bsk"` → BrowserSkill 后端（驱动真实登录态浏览器，扩展 + `bsk` daemon）。
+- `meta.driver == "desktop"` → 桌面驱动；其余（缺省）→ 内置 Playwright 浏览器驱动。
 - `request_help` / `borrow_confirm` / `cooperate` 固定路由到人机层，与 `meta.driver` 无关。
 - CLI 的 `--driver desktop` 等价于注入 `meta.driver="desktop"`。
+
+### BrowserSkill 后端（`meta.driver="bsk"`）的错误语义
+
+| 异常 | 触发 | 处置 |
+|---|---|---|
+| `BskStaleRefError` | `@eN` 在本标签页失效（导航/内容替换/人工操作） | 重新 `snapshot`，不要重放 |
+| `BskBlockedError` | Intent WAL 存在未决副作用，该标签页被冻结 | 先核对页面真实状态，再 `recover(confirm=True)`；禁止重放 |
+| `BskError` | 其他失败，带 `effect_state` | `none` 表示未发出输入，可重观察后再决策；`unknown` 必须核对 |
+
+`navigate` 只接受 `http://` / `https://` / `file://`；其他 scheme 提前 `ValueError`，避免把 WAL 弄成 UNKNOWN 而冻结后续动作。
+`recover(confirm=False)` 只报告未决项，不结案——UNKNOWN 意味着动作可能已经发生。
 
 ### `@eN` 定位（省 token 核心）
 

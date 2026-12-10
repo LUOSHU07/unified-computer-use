@@ -1,0 +1,30 @@
+{
+  "small": {
+    "bsk_vom_tokens": 526,
+    "bsk_refs": 49,
+    "bsk_cap300_tokens": 256,
+    "bsk_cap300_refs": 22,
+    "bsk_truncated": true,
+    "bsk_vom_head": "@vom 1\n@view 1540x703\n@layers 1 focus=L1\nL1 page\n  RootWebArea \"small-fixture\"\n    @e1 textbox \"Query\" [empty]\n    @e2 button \"Action 0\"\n    @e3 button \"Action 1\"\n    @e4 button \"Action 2\"\n    @e5 button \"Action 3\"\n    @e6 button \"Action 4\"\n    @e7 button \"Action 5\"\n    @e8 button \"Action 6\"\n    @e9 button \"Action 7\"\n    @e10 button \"Action 8\"\n    @e11 button \"Action 9\"\n    @e12 button \"Action 10\"\n    @e13 button \"Action 11\"\n    @e14 button \"Action 12\"\n    @e15 button \"Action 13\"\n    @e16 button \"Action 14\"\n    @e17 button \"Action 15\"\n    @e18 button \"Action 16\"\n    @e19 button \"Action 17\"\n    @e20 button \"Action 18\"\n    @e21 button \"Action 19\"\n    @e22 button \"Action 20\"\n    @e23 button \"Ac",
+    "pw_driver_snapshot_tokens": 317,
+    "pw_driver_refs": 40,
+    "pw_aria_full_tokens": 341,
+    "pw_aria_full_lines": 49,
+    "pw_raw_dom_tokens": 750,
+    "bsk_raw_dom_tokens": 1727
+  },
+  "real": {
+    "bsk_vom_tokens": 2159,
+    "bsk_refs": 75,
+    "bsk_cap300_tokens": 273,
+    "bsk_cap300_refs": 10,
+    "bsk_truncated": true,
+    "bsk_vom_head": "@vom 1\n@view 1524x703\n@layers 1 focus=L1\nL1 page\n  RootWebArea \"realistic-fixture\"\n    banner\n      navigation \"主导航\"\n        @e1 link \"Section 0\"\n        @e2 link \"Section 1\"\n        @e3 link \"Section 2\"\n        @e4 link \"Section 3\"\n        @e5 link \"Section 4\"\n        @e6 link \"Section 5\"\n        @e7 link \"Section 6\"\n        @e8 link \"Section 7\"\n        @e9 link \"Section 8\"\n        @e10 link \"Section 9\"\n    main \"Field 0 Field 1 Field 2 Field 3 Field 4 Field 5 Field 6 Field 7 Option 0 Option 1 Option 2 Option 3 Option 4 Option 5 # 名称 数量 操作 0 Item 0 0 1 Item 1 3 2 Item 2 6 3 Item 3 9 4 Item 4 12 5 Item 5 15 6 Item 6 18 7 Item 7 21 8 Item 8 24 9 Item\"\n      form \"订单表单\"\n        LabelText \"Fiel",
+    "pw_driver_snapshot_tokens": 322,
+    "pw_driver_refs": 40,
+    "pw_aria_full_tokens": 2109,
+    "pw_aria_full_lines": 238,
+    "pw_raw_dom_tokens": 1799,
+    "bsk_raw_dom_tokens": 2775
+  }
+}

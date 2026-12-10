@@ -1,0 +1,85 @@
+{
+  "fixture_sha256": "b61c52bc157882ce4694f7aa02e9280ccf70641eb056a613131abe43241e246d",
+  "mode": "headed CDP, direct in-process action",
+  "repeats": 15,
+  "production_snapshot_ms": {
+    "median": 698.202,
+    "mean": 740.236,
+    "samples": [
+      1453.302,
+      801.348,
+      760.268,
+      737.559,
+      620.759,
+      646.755,
+      644.313,
+      743.51,
+      649.628,
+      667.025,
+      607.869,
+      638.106,
+      706.764,
+      728.136,
+      698.202
+    ]
+  },
+  "profile_prototypes": {
+    "nth_each": {
+      "dispose_previous": {
+        "median_ms": 26.805,
+        "mean_ms": 29.104
+      },
+      "count": {
+        "median_ms": 2.809,
+        "mean_ms": 3.022
+      },
+      "acquire_each": {
+        "median_ms": 394.731,
+        "mean_ms": 393.329
+      },
+      "is_visible": {
+        "median_ms": 198.101,
+        "mean_ms": 201.7
+      },
+      "metadata_each": {
+        "median_ms": 88.332,
+        "mean_ms": 88.115
+      },
+      "dispose_unused": {
+        "median_ms": 6.618,
+        "mean_ms": 7.012
+      },
+      "total": {
+        "median_ms": 730.033,
+        "mean_ms": 723.648
+      }
+    },
+    "batch_once": {
+      "dispose_previous": {
+        "median_ms": 23.372,
+        "mean_ms": 23.899
+      },
+      "acquire_batch": {
+        "median_ms": 49.586,
+        "mean_ms": 51.927
+      },
+      "is_visible": {
+        "median_ms": 188.401,
+        "mean_ms": 191.217
+      },
+      "metadata_each": {
+        "median_ms": 73.89,
+        "mean_ms": 75.114
+      },
+      "dispose_unused": {
+        "median_ms": 12.471,
+        "mean_ms": 12.339
+      },
+      "total": {
+        "median_ms": 358.297,
+        "mean_ms": 354.996
+      }
+    }
+  },
+  "note": "batch_once 仅诊断原型，没有提交到生产代码；计时不构造完整 Ref 文本。"
+}

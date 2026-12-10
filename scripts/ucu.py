@@ -6,9 +6,11 @@
   echo '{"type":"snapshot"}' | ucu run
   ucu serve --port 52810                 # 常驻 daemon（另开一个持久终端）
   ucu call --json '{"type":"snapshot"}'  # 向 daemon 发动作
+  ucu session --workdir <dir>            # 有头交互式会话（逐行 JSON 动作 + 人工裁决门）
+  ucu answer --workdir <dir> --id <id> --decision approve   # 应答人工裁决
   ucu doctor                             # 依赖自检
 
-约定：stdout 只输出一个 JSON 对象（成功=观察，失败=错误），exit 0/1。
+约定：stdout 只输出 JSON（run/call/session 逐行）；人工裁决提示走 stderr；exit 0/1。
 """
 from __future__ import annotations
 
@@ -88,16 +90,90 @@ def _cmd_call(args) -> int:
         return _emit_err(e)
 
 
+def _cmd_answer(args) -> int:
+    """给人工裁决门写响应文件。独立于 daemon，避免 daemon 阻塞时无法受理。"""
+    resp_dir = os.path.join(args.workdir, "hre")
+    os.makedirs(resp_dir, exist_ok=True)
+    path = os.path.join(resp_dir, f"res_{args.id}.json")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"id": args.id, "decision": args.decision, "text": args.text or ""},
+                  f, ensure_ascii=False)
+    os.replace(tmp, path)  # 原子落盘，避免门轮询读到半写文件
+    print(json.dumps({"ok": True, "id": args.id, "decision": args.decision}, ensure_ascii=False))
+    return 0
+
+
+def _cmd_handoff(args) -> int:
+    """接管/交还浏览器控制权。人工随时调用，无需 agent 主动询问。"""
+    from control import ControlChannel
+    ch = ControlChannel(args.workdir)
+    ch.handoff(args.to, note=args.note or "")
+    print(json.dumps({"ok": True, "controller": args.to}, ensure_ascii=False))
+    return 0
+
+
+def _cmd_session(args) -> int:
+    """有头交互式会话：可见浏览器常驻，逐行 JSON 动作 → 观察，人工原语阻塞等 `ucu answer`。
+
+    输入：stdin 逐行 JSON 动作（空行/# 注释跳过，`quit`/`exit` 退出）。
+    输出：stdout 逐行 JSON 结果；人工裁决提示走 stderr（含应答用 id 与命令）。
+    """
+    from protocol import action_from_dict, observation_to_dict
+    from runtime import UnifiedRuntime
+    rt = UnifiedRuntime(work_dir=args.workdir, headless=args.headless, cdp_url=args.cdp_url)
+    print(json.dumps({"event": "ready", "headed": not args.headless, "workdir": args.workdir,
+                      "hre": os.path.join(args.workdir, "hre")}, ensure_ascii=False), flush=True)
+    try:
+        for raw in sys.stdin:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line in ("quit", "exit"):
+                break
+            try:
+                a = action_from_dict(json.loads(line))
+            except Exception as e:
+                print(json.dumps({"ok": False, "error": f"bad action: {e}"}, ensure_ascii=False), flush=True)
+                continue
+            try:
+                obs = rt.execute(a)
+                print(json.dumps({"ok": True, "observation": observation_to_dict(obs)},
+                                 ensure_ascii=False), flush=True)
+            except Exception as e:
+                print(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"},
+                                 ensure_ascii=False), flush=True)
+    finally:
+        rt.close()
+    return 0
+
+
 def _cmd_doctor(args) -> int:
     checks = []
     checks.append(("python", sys.version.split()[0]))
+    # playwright：不仅要能 import，还要有 Page.get_by_ref。
+    # 只 import 就报 ok 会让 1.62.0 这类缺 API 的环境通过自检，
+    # 随后所有 @eN 动作在 browser.py 里崩 AttributeError（交接单 P1）。
     try:
-        import playwright
-        checks.append(("playwright", "ok"))
+        import importlib.metadata as _md
+        pw_ver = _md.version("playwright")
+    except Exception:
+        pw_ver = "unknown"
+    try:
+        import playwright  # noqa: F401
+        from playwright.sync_api import Page as _Page
+        if hasattr(_Page, "get_by_ref"):
+            checks.append(("playwright", f"ok {pw_ver}"))
+        else:
+            checks.append((
+                "playwright",
+                f"MISSING get_by_ref (playwright {pw_ver}); @eN 动作不可用，"
+                f"请 pip install -U 'playwright>=1.65'（实测 1.62.0 无、1.65.1 有）",
+            ))
     except Exception as e:
         checks.append(("playwright", f"MISSING ({e})"))
     try:
-        import uiautomation
+        import uiautomation  # noqa: F401
         checks.append(("uiautomation", "ok"))
     except Exception as e:
         checks.append(("uiautomation", f"MISSING ({e})"))
@@ -134,6 +210,22 @@ def main(argv=None) -> int:
     c.add_argument("--json", dest="json_str", default=None)
     c.add_argument("file", nargs="?", default=None)
 
+    a = sub.add_parser("answer", help="对人工裁决请求给出应答（approve/deny/done，写响应文件）")
+    a.add_argument("--workdir", default=_default_workdir())
+    a.add_argument("--id", required=True, help="请求 id（来自 req_<id>.json 或观察的 meta.id）")
+    a.add_argument("--decision", required=True, choices=["approve", "deny", "done"])
+    a.add_argument("--text", default="", help="给 agent 的说明文字")
+
+    sess = sub.add_parser("session", help="有头交互式会话（可见浏览器 + 逐行 JSON 动作 + 人工裁决门）")
+    sess.add_argument("--workdir", default=_default_workdir())
+    sess.add_argument("--headless", action="store_true", help="无头模式（默认有头）")
+    sess.add_argument("--cdp", dest="cdp_url", default=None, help="接管已运行浏览器的 CDP 地址")
+
+    h = sub.add_parser("handoff", help="接管/交还浏览器控制权（--to human|agent）")
+    h.add_argument("--workdir", default=_default_workdir())
+    h.add_argument("--to", required=True, choices=["human", "agent"])
+    h.add_argument("--note", default="", help="交还时给 agent 的说明")
+
     sub.add_parser("doctor", help="依赖自检")
     sub.add_parser("version", help="打印版本")
 
@@ -144,6 +236,12 @@ def main(argv=None) -> int:
         return _cmd_serve(args)
     if args.cmd == "call":
         return _cmd_call(args)
+    if args.cmd == "answer":
+        return _cmd_answer(args)
+    if args.cmd == "session":
+        return _cmd_session(args)
+    if args.cmd == "handoff":
+        return _cmd_handoff(args)
     if args.cmd == "doctor":
         return _cmd_doctor(args)
     if args.cmd == "version":

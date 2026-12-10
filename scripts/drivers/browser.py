@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 
@@ -13,6 +14,40 @@ from protocol import Action, Observation, Ref
 
 _SELECTOR = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="checkbox"]'
 _ROLE_TARGET = re.compile(r"^role=([a-zA-Z0-9_-]+)(?:\s+name=(.+))?$")
+
+# 结构化观察的"充分性"探针：单次 JS 计算，避免为决策付出快照枚举成本。
+_STRUCTURED_STATS_JS = """(selector) => {
+    const interactives = Array.from(document.querySelectorAll(selector)).filter(e => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+    });
+    const canvases = Array.from(document.querySelectorAll('canvas'));
+    let canvasArea = 0;
+    for (const c of canvases) {
+        const r = c.getBoundingClientRect();
+        canvasArea += Math.max(0, r.width) * Math.max(0, r.height);
+    }
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    return {
+        visible_interactives: interactives.length,
+        canvas_count: canvases.length,
+        canvas_area_ratio: canvasArea / Math.max(1, vw * vh),
+        body_text_length: (document.body ? document.body.innerText : '').trim().length,
+    };
+}"""
+
+# aria_snapshot(mode='ai') 的 YAML 解析：从 `- role "name" [ref=eN]` 行提取 (ref, role, name)。
+_ARIA_REF_RE = re.compile(r"\[ref=([^\]]+)\]")
+_ARIA_ROLE_RE = re.compile(r"^\s*-\s+([a-zA-Z][\w-]*)")
+_ARIA_NAME_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+# 可动作的 ARIA 角色（等价于旧 CSS 选择器覆盖的表单控件/链接/按钮，按无障碍语义归一）。
+_ACTIONABLE_ROLES = {
+    "button", "link", "textbox", "searchbox", "checkbox", "radio",
+    "combobox", "listbox", "option", "switch", "slider", "spinbutton",
+    "tab", "menuitem", "menuitemcheckbox", "menuitemradio",
+}
 
 _CANDIDATE_PATHS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -66,8 +101,10 @@ class BrowserDriver:
         os.environ["TEMP"] = tmp_dir
         self._pw = sync_playwright().start()
         self._cdp_url = cdp_url
-        # snapshot 时保存实际 ElementHandle；导航后失效，避免 DOM 变化导致序号误点
-        self._ref_elements = []
+        # snapshot 时保存 aria ref；导航后失效。动作用 get_by_ref 惰性重解析，不持有 ElementHandle。
+        self._aria_refs = []
+        # 快照缓存：{signature, version, aria_refs}，供 meta.cache=true 时省 token。
+        self._snapshot_cache = None
         if cdp_url:
             # 接管已运行的浏览器：连接其 DevTools 端口，不新开进程
             self._browser = self._pw.chromium.connect_over_cdp(cdp_url)
@@ -87,6 +124,7 @@ class BrowserDriver:
             "press": self._press,
             "screenshot": self._screenshot,
             "snapshot": self._snapshot,
+            "observe": self._observe,
             "evaluate": self._evaluate,
         }
         fn = handlers.get(a.type)
@@ -96,16 +134,17 @@ class BrowserDriver:
 
     # ---- 各动作实现 ----
     def _clear_refs(self):
-        refs, self._ref_elements = self._ref_elements, []
-        for el in refs:
-            try:
-                el.dispose()
-            except Exception:
-                pass
+        self._aria_refs = []
+
+    def invalidate_snapshot(self):
+        """人工接管交还后失效旧快照与引用，迫使 agent 重新 snapshot。"""
+        self._clear_refs()
+        self._snapshot_cache = None
 
     def _navigate(self, a: Action) -> Observation:
         self._page.goto(a.target, timeout=30000)
         self._clear_refs()  # 新页面中的 @eN 必须重新 snapshot，不能按序号复用
+        self._snapshot_cache = None  # 页面更换后旧快照签名不再有意义
         return Observation(kind="text", text=self._page.title(), meta={"url": self._page.url})
 
     def _click(self, a: Action) -> Observation:
@@ -141,34 +180,101 @@ class BrowserDriver:
         self._page.screenshot(path=path)
         return Observation(kind="screenshot", artifact=path)
 
+    def _parse_aria(self, snap: str) -> list[tuple[str, str, str]]:
+        """把 aria_snapshot(mode='ai') 的 YAML 解析为 [(ref, role, name), ...]，保持树序。"""
+        parsed = []
+        for line in snap.splitlines():
+            m = _ARIA_REF_RE.search(line)
+            if not m:
+                continue
+            ref = m.group(1)
+            prefix = line[:m.start()]
+            role_m = _ARIA_ROLE_RE.search(prefix)
+            role = role_m.group(1) if role_m else "element"
+            name_m = _ARIA_NAME_RE.search(prefix)
+            name = name_m.group(1) if name_m else ""
+            parsed.append((ref, role, name))
+        return parsed
+
     def _snapshot(self, a: Action) -> Observation:
+        # 一次 aria_snapshot 拿整棵无障碍树，替代旧实现逐个建 ElementHandle 的多次往返。
+        snap = self._page.aria_snapshot(mode="ai")
+        limit = int(a.meta.get("max_elements", 40))
+        parsed = [t for t in self._parse_aria(snap) if t[1] in _ACTIONABLE_ROLES][:limit]
+        signature = tuple((role, name) for _, role, name in parsed)
+
+        if (a.meta.get("cache") and self._snapshot_cache is not None
+                and signature == self._snapshot_cache["signature"]):
+            # 可动作树未变：复用上次引用，只回版本标记，不重发整树（省 token）。
+            self._aria_refs = list(self._snapshot_cache["aria_refs"])
+            return Observation(
+                kind="snapshot", text="", refs=[],
+                meta={"count": len(parsed), "ref_scope": "snapshot",
+                      "unchanged": True, "version": self._snapshot_cache["version"]},
+            )
+
         self._clear_refs()
-        refs = []
-        locator = self._page.locator(_SELECTOR)
-        for i in range(locator.count()):
-            el = locator.nth(i).element_handle()
-            keep = False
-            try:
-                if not el.is_visible():
-                    continue
-                info = el.evaluate("""e => ({
-                    tag: e.tagName.toLowerCase(),
-                    role: e.getAttribute('role') || '',
-                    name: (e.getAttribute('aria-label') || e.innerText || e.placeholder || e.getAttribute('name') || '').trim().slice(0, 40),
-                    type: e.getAttribute('type') || ''
-                })""")
-                self._ref_elements.append(el)
-                keep = True
-                refs.append(Ref(id=f"@e{len(refs)+1}", kind=info["role"] or info["tag"],
-                                name=info["name"], extra={"tag": info["tag"], "type": info["type"]}))
-                if len(refs) >= 40:
-                    break
-            finally:
-                if not keep:
-                    el.dispose()
-        text = "\n".join(f"[{i+1}] {r.kind} {r.name}" for i, r in enumerate(refs))
-        return Observation(kind="snapshot", text=text, refs=refs,
-                           meta={"count": len(refs), "ref_scope": "snapshot"})
+        self._aria_refs = [ref for ref, _, _ in parsed]
+        refs = [
+            Ref(id=f"@e{i+1}", kind=role, name=name, extra={"aria_ref": aria_ref})
+            for i, (aria_ref, role, name) in enumerate(parsed)
+        ]
+        text = "\n".join(
+            f"[{i+1}] {r.kind}{(' ' + r.name) if r.name else ''}" for i, r in enumerate(refs)
+        )
+        version = hashlib.sha256(repr(signature).encode("utf-8")).hexdigest()[:12]
+        self._snapshot_cache = {
+            "signature": signature,
+            "version": version,
+            "aria_refs": list(self._aria_refs),
+        }
+        meta = {"count": len(refs), "ref_scope": "snapshot", "version": version, "unchanged": False}
+        if a.meta.get("include_yaml"):
+            meta["aria_yaml"] = snap
+        return Observation(kind="snapshot", text=text, refs=refs, meta=meta)
+
+    def _structured_stats(self) -> dict:
+        return self._page.evaluate(_STRUCTURED_STATS_JS, _SELECTOR)
+
+    def _observe(self, a: Action) -> Observation:
+        """结构化优先观察：结构化不可用时截图兜底（视觉交给调用方分析）。
+
+        决策规则（确定性、可测）：
+        1. meta.force_vision=True → 强制视觉。
+        2. canvas 面积占比 >= 0.3 且可交互元素 < min_structured_elements → 视觉兜底（canvas_dominated）。
+        3. 可见可交互元素 == 0 → 视觉兜底（no_interactive_elements）。
+        4. 否则 → 结构化快照。
+        """
+        stats = self._structured_stats()
+        min_elements = a.meta.get("min_structured_elements", 2)
+        if a.meta.get("force_vision"):
+            source, reason = "vision", "force_vision"
+        elif stats["canvas_area_ratio"] >= 0.3 and stats["visible_interactives"] < min_elements:
+            source, reason = "vision", "canvas_dominated"
+        elif stats["visible_interactives"] == 0:
+            source, reason = "vision", "no_interactive_elements"
+        else:
+            source, reason = "structured", "sufficient"
+
+        if source == "structured":
+            observation = self._snapshot(a)
+            observation.meta.update({
+                "observation_source": source,
+                "needs_vision": False,
+                "decision_reason": reason,
+                "structured_stats": stats,
+            })
+            return observation
+        # 视觉兜底：不保留旧结构化引用，产出截图由调用方做视觉分析。
+        self._clear_refs()
+        path = a.artifact or os.path.join(self.tmp_dir, "observe.png")
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        self._page.screenshot(path=path)
+        return Observation(
+            kind="screenshot", artifact=path,
+            meta={"observation_source": source, "needs_vision": True,
+                  "decision_reason": reason, "structured_stats": stats},
+        )
 
     def _evaluate(self, a: Action) -> Observation:
         val = self._page.evaluate(a.value)
@@ -180,9 +286,17 @@ class BrowserDriver:
             raise ValueError("该动作需要 target")
         if target.startswith("@e"):
             idx = int(target[2:]) - 1
-            if idx < 0 or idx >= len(self._ref_elements):
+            if idx < 0 or idx >= len(self._aria_refs):
                 raise ValueError(f"引用 {target} 已失效或不存在，请重新 snapshot")
-            return self._ref_elements[idx]
+            resolve = getattr(self._page, "get_by_ref", None)
+            if resolve is None:
+                # 裸 AttributeError 让人无从下手；这里给出可执行的修复指引。
+                raise RuntimeError(
+                    f"当前 playwright 缺少 Page.get_by_ref，无法解析 {target}。"
+                    f"请升级：pip install -U 'playwright>=1.65'（实测 1.62.0 无、1.65.1 有），"
+                    f"或改用 CSS 选择器 / role=button name=... 定位。"
+                )
+            return resolve(self._aria_refs[idx])
         # 文档约定 `role=button name=保存`；其余合法 Playwright selector 原样传递。
         match = _ROLE_TARGET.match(target)
         if match:
