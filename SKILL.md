@@ -147,6 +147,20 @@ bsk 的 `screenshot` 实测 **约 2000 ms**，且与页面内容无关：空白�
 
 需要频繁截图时走 `--driver browser`（Playwright）或在 `--cdp` 下直接调 CDP；用 bsk 时按约 2 秒/张预算时间。
 
+#### 尝试过但不可行的加速路径（本机实测，勿重复投入）
+
+为了让「bsk 操作 + 快速截图」在同一实例上共存，试了三条路，均失败：
+
+| 方案 | 做法 | 结果 |
+|---|---|---|
+| Windows 截窗 | `PrintWindow(hwnd, PW_RENDERFULLCONTENT)` | 53.7 ms，**页面区域全白**；Chromium 的 GPU 合成内容抓不到，只有工具栏有像素 |
+| 标准 CDP 发现 | 探测 `127.0.0.1:<port>/json/version` | 全 404；显式 `--remote-debugging-port` 在 Edge 136+ 的默认 profile 上被忽略 |
+| 直连 inspect 端点 | 读 `DevToolsActivePort`（端口 + `/devtools/browser/<uuid>`）后 `connect_over_cdp(ws://...)` | WebSocket 握手超时 30 s；其它路径返回 403。该端点是 Edge 的 MCP 专用协议，不是标准 CDP |
+
+根因是平台限制：**bsk 扩展只装在默认 profile，而标准 CDP 端口在默认 profile 上被 Edge 关闭**。同一个实例里二者无法同时具备。
+
+`drivers/fast_shot.py` 保留为可选通道：它接受任意标准 CDP 端点（`UUC_CDP_URL`），失败会自动回退到 bsk 路径且在本会话内停用，不影响正确性。若将来在独立 profile 或允许调试端口的浏览器上使用，可直接生效；Playwright 独立实例实测截图 **173.8 ms**（同页面 bsk 2020 ms，差 11.6 倍）。
+
 ## 验证
 
 ```bash

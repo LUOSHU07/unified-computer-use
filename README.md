@@ -69,3 +69,7 @@ Desktop UIA runs into a recurring set of locator traps that cost whole rounds of
 ## Performance note
 
 The `bsk` backend's `screenshot` carries a fixed ~2 s overhead independent of page content (blank page 1990 ms, content page 2001 ms), while the same page costs ~174 ms through the Playwright backend. It is not bandwidth, encoding, window focus, or the CLI path — the cost sits inside the extension's capture chain, and no CLI flag bypasses it (`--timeout` is a required dependency of `--full-page`). For screenshot-heavy work use `--driver browser` or `--cdp`. Details and the full exclusion chain: `SKILL.md` and [`HANDOFF-2026-12-10-REPLY.md`](HANDOFF-2026-12-10-REPLY.md).
+
+An optional fast path lives in `scripts/drivers/fast_shot.py`: set `UUC_CDP_URL` to a standard CDP endpoint and `screenshot` goes through Playwright instead. It fails closed — connection errors fall back to bsk and the attempt is disabled for the rest of that session.
+
+Three cheaper alternatives were measured and rejected on this platform: `PrintWindow` captures Chromium window chrome but leaves the page area blank (GPU-composited content is not readable that way); `--remote-debugging-port` is ignored on Edge 136+ default profiles; and the `edge://inspect` remote-debugging endpoint speaks Edge's MCP protocol rather than CDP (`/json/version` returns 404, WebSocket handshake to the `DevToolsActivePort` path times out). The constraint is structural — the bsk extension lives in the default profile, while a standard CDP port is closed on that same profile.

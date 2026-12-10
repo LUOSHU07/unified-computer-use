@@ -107,6 +107,11 @@ class BskDriver:
         # 后续进程（同 scope）复用它，表现为"只多标签页、不反复开窗"。
         # 需要每次独立窗口时设 UUC_BSK_KEEP_SESSION=0。
         self._keep_session = os.environ.get("UUC_BSK_KEEP_SESSION", "1") != "0"
+        # 可选快通道：截图走 CDP（约 174 ms）而不用扩展捕获（约 2000 ms）。
+        # 仅当设置了 UUC_CDP_URL 时启用；失败一次即在本会话内停用，不影响后续动作。
+        self._page_url: str | None = None
+        self._fast_shot = None
+        self._fast_shot_disabled = False
 
     # ---- 借用租约（默认模式）----
     def find_user_tabs(self, url_part: str | None = None) -> list[dict]:
@@ -507,6 +512,7 @@ class BskDriver:
                 raise
         text = self._absorb(out)
         self._primary_tab = out.get("tab_id") or self._primary_tab
+        self._page_url = out.get("url") or url
         # open 已返回 target-policy context；同步一次确立基线（处理"人先导航"等情况）
         self._sync()
         # 真正的观察以 snapshot 为准：open/sync 的返回在不同策略下可能不含 VOM
@@ -582,8 +588,35 @@ class BskDriver:
     def _screenshot(self, a: Action) -> Observation:
         path = a.artifact or os.path.join(self._tmp_dir, "bsk-shot.png")
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        if self._try_fast_shot(path):
+            return Observation(kind="screenshot", artifact=path,
+                               meta={"backend": "cdp", "fast_path": True})
         self._run(["screenshot", *self._session_only_args(), "--out", path])
-        return Observation(kind="screenshot", artifact=path)
+        return Observation(kind="screenshot", artifact=path,
+                           meta={"backend": "bsk", "fast_path": False})
+
+    def _try_fast_shot(self, path: str) -> bool:
+        """尝试 CDP 快通道截图。未配置、失败或不可用均返回 False 由调用方回退。"""
+        if self._fast_shot_disabled:
+            return False
+        try:
+            from .fast_shot import FastShot, cdp_url_from_env
+        except ImportError:
+            from drivers.fast_shot import FastShot, cdp_url_from_env  # type: ignore
+        cdp = cdp_url_from_env()
+        if not cdp:
+            return False
+        if self._fast_shot is None:
+            self._fast_shot = FastShot(cdp)
+        try:
+            if self._fast_shot.capture(self._page_url, path):
+                return True
+            self._fast_shot_error = self._fast_shot.last_error
+        except Exception as e:  # noqa: BLE001
+            self._fast_shot_error = str(e)
+        # 失败一次即在本会话内停用：避免每次截图都为不通的通道多付连接等待
+        self._fast_shot_disabled = True
+        return False
 
     def _evaluate(self, a: Action) -> Observation:
         out = self._run(["evaluate", *self._session_args(), a.value, "--unverified"])
