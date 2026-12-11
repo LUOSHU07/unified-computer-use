@@ -66,14 +66,17 @@ echo '{"type":"snapshot"}' | python scripts/ucu.py run
 1. **in-process（默认）**：`ucu run`，每次拉起运行时、用完即关。无状态、无残留，但启动成本高（浏览器 ~1s、桌面应用 ~3s）。
 2. **daemon 常驻（多动作/长任务推荐）**：
    ```bash
-   # 在独立持久终端里启动（不能在受限沙箱的 Job Object 里跑，它不允许 breakaway）
-   python scripts/ucu.py serve --port 52810
+   # 复用优先：已有 daemon 直接复用，没有才 detach 启动并等预热完成。
+   # 每个任务开头调一次，之后全程用 call——避免每次任务重启 daemon 都重连 CDP、再弹一次授权框。
+   python scripts/ucu.py ensure-daemon --port 52810 --workdir <workdir>
    # 其它进程发动作，浏览器/应用状态跨调用复用
    python scripts/ucu.py call --json '{"type":"navigate","target":"https://example.com"}'
    python scripts/ucu.py call --json '{"type":"snapshot"}'
    # 桌面须先绑定窗口，再在同一 daemon 会话读写；隔离示例见 action-protocol.md。
    # 测试不要直接启动空白 Notepad：它可能恢复用户已有文档。
    ```
+   daemon 需在能 breakaway 的持久宿主里运行（受限沙箱只能 in-process）。`ensure-daemon` 返回
+   `status=reused`（已复用）或 `status=started`（刚启动、预热已完成）；启动日志在 `<workdir>/daemon.log`。
 
 ## 接管已打开的浏览器（CDP）
 
@@ -151,7 +154,8 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 走常驻 daemon 时截图复用同一条 Playwright 连接：
 
 ```bash
-python scripts/ucu.py serve --port 52810 --workdir <workdir>   # 启动时常驻连接一次
+# 复用优先：已有 daemon 直接复用；没有才 detach 启动，启动时连接一次（弹一次授权框、自动点掉）
+python scripts/ucu.py ensure-daemon --port 52810 --workdir <workdir>
 ```
 
 启动日志出现 `[ucu] CDP 快通道已就绪，截图复用此连接` 即生效，之后所有
@@ -165,6 +169,11 @@ python scripts/ucu.py serve --port 52810 --workdir <workdir>   # 启动时常驻
 每次新建 CDP 连接，Edge 都弹「是否允许远程调试?」确认框，且它出现在浏览器所在显示器
 （多屏时可能是副屏）。常驻模式下由程序自动定位并点掉该框；需手动确认时设
 `UUC_AUTO_APPROVE_CDP=0`。关闭快通道用 `UUC_FAST_SHOT=0`。
+
+**弹框没有「永久关闭」开关**（Chrome/Edge 136+ 的安全设计，拦的就是「外部进程接入默认
+profile 的已运行浏览器」）。唯一能根除的是改用独立 `--user-data-dir` + `--remote-debugging-port`
+启动（但 bsk 扩展在默认 profile，登录态不在独立目录）。保留登录态时，把弹框降到最低的关键是
+**复用同一 daemon 进程**：连接只在其首次启动时建一次，之后断连/浏览器重启才重连一次。
 
 实现要点（改动前必读）：
 

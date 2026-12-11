@@ -12,7 +12,9 @@ import json
 import os
 import socket
 import struct
+import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -80,6 +82,12 @@ def _prewarm_fast_shot(rt: UnifiedRuntime) -> None:
 
 
 def serve(port: int, work_dir: str, headless: bool = True, cdp_url: str | None = None) -> None:
+    os.makedirs(work_dir, exist_ok=True)
+    ready_file = os.path.join(work_dir, "daemon.ready")
+    try:
+        os.remove(ready_file)  # 清理上一次运行的残留标记
+    except OSError:
+        pass
     rt = UnifiedRuntime(work_dir, headless=headless, cdp_url=cdp_url)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -89,6 +97,10 @@ def serve(port: int, work_dir: str, headless: bool = True, cdp_url: str | None =
         print(f"[ucu] daemon listening on 127.0.0.1:{port} (workdir={work_dir})", flush=True)
         # 预热是同步的：期间进来的连接在 backlog 排队，预热完成后处理。
         _prewarm_fast_shot(rt)
+        # 预热完成（含 CDP 快通道就绪或确认回退）后才写就绪标记，
+        # 让 ensure-daemon 的"started"真正意味着"可以直接发请求，不再等预热"。
+        with open(ready_file, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
         while True:
             conn, _ = srv.accept()
             with conn:
@@ -110,3 +122,48 @@ def call(port: int, action_dict: dict, timeout: float = 30.0) -> dict:
     with socket.create_connection(("127.0.0.1", port), timeout=timeout) as conn:
         send_msg(conn, action_dict)
         return recv_msg(conn)
+
+
+def is_running(port: int) -> bool:
+    """端口上是否已有 daemon 在监听（复用优先的判断依据）。"""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def start_detached(port: int, work_dir: str, headless: bool = True,
+                   cdp_url: str | None = None) -> None:
+    """detach 启动一个常驻 daemon，日志写到 <work_dir>/daemon.log。
+
+    复用当前解释器与全部环境变量（含 PYTHONPATH），保证受限环境下
+    playwright/uiautomation 依赖仍然可用。detach 后 daemon 独立于调用方存活。
+    """
+    scripts = os.path.dirname(os.path.abspath(__file__))
+    ucu_py = os.path.join(scripts, "ucu.py")
+    os.makedirs(work_dir, exist_ok=True)
+    log_path = os.path.join(work_dir, "daemon.log")
+    args = [sys.executable, "-u", ucu_py, "serve",
+            "--port", str(port), "--workdir", work_dir]
+    if not headless:
+        args.append("--headed")
+    if cdp_url:
+        args += ["--cdp", cdp_url]
+    kwargs = {"stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        # 完全脱离父进程 + 新进程组，避免父进程退出或 Ctrl+C 牵连 daemon
+        kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    with open(log_path, "ab") as log:
+        subprocess.Popen(args, cwd=scripts, stdout=log, stderr=log, **kwargs)
+
+
+def wait_ready(work_dir: str, timeout: float = 60.0) -> bool:
+    """轮询 <work_dir>/daemon.ready 直到 daemon 预热完成并开始服务。"""
+    ready = os.path.join(work_dir, "daemon.ready")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if os.path.exists(ready):
+            return True
+        time.sleep(0.2)
+    return False

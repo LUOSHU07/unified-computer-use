@@ -101,6 +101,32 @@ def _cmd_call(args) -> int:
         return _emit_err(e)
 
 
+def _cmd_ensure_daemon(args) -> int:
+    """确保 daemon 在运行（复用优先）。已在运行则直接复用，否则 detach 启动并等预热完成。
+
+    复用同一 daemon 是 CDP 快通道"连接只建一次"的前提：每重启一次 daemon 就会
+    重新建立 CDP 连接，Edge 就再弹一次"允许远程调试"。各 agent 任务开头调一次
+    本命令，之后全程 `ucu call` 复用，弹框从"每次任务一次"降到"每次重启电脑/浏览器一次"。
+    """
+    from daemon import is_running, start_detached, wait_ready
+    try:
+        if is_running(args.port):
+            print(json.dumps({"ok": True, "status": "reused", "port": args.port},
+                             ensure_ascii=False))
+            return 0
+        start_detached(args.port, args.workdir, headless=not args.headed, cdp_url=args.cdp_url)
+        if not wait_ready(args.workdir, timeout=args.timeout):
+            raise RuntimeError(
+                f"daemon 未在 {args.timeout:.0f}s 内就绪，"
+                f"日志见 {os.path.join(args.workdir, 'daemon.log')}"
+            )
+        print(json.dumps({"ok": True, "status": "started", "port": args.port},
+                         ensure_ascii=False))
+        return 0
+    except Exception as e:
+        return _emit_err(e)
+
+
 def _cmd_answer(args) -> int:
     """给人工裁决门写响应文件。独立于 daemon，避免 daemon 阻塞时无法受理。"""
     try:
@@ -228,6 +254,13 @@ def main(argv=None) -> int:
     c.add_argument("--json", dest="json_str", default=None)
     c.add_argument("file", nargs="?", default=None)
 
+    e = sub.add_parser("ensure-daemon", help="确保 daemon 在运行（复用优先，不在则 detach 启动）")
+    e.add_argument("--port", type=int, default=DEFAULT_PORT)
+    e.add_argument("--workdir", default=_default_workdir())
+    e.add_argument("--headed", action="store_true", help="有头模式（默认无头）")
+    e.add_argument("--cdp", dest="cdp_url", default=None, help="接管已运行浏览器的 CDP 地址")
+    e.add_argument("--timeout", type=float, default=60.0, help="等待 daemon 就绪的秒数")
+
     a = sub.add_parser("answer", help="对人工裁决请求给出应答（approve/deny/done，写响应文件）")
     a.add_argument("--workdir", default=_default_workdir())
     a.add_argument("--id", required=True, help="请求 id（来自 req_<id>.json 或观察的 meta.id）")
@@ -254,6 +287,8 @@ def main(argv=None) -> int:
         return _cmd_serve(args)
     if args.cmd == "call":
         return _cmd_call(args)
+    if args.cmd == "ensure-daemon":
+        return _cmd_ensure_daemon(args)
     if args.cmd == "answer":
         return _cmd_answer(args)
     if args.cmd == "session":
