@@ -1,7 +1,7 @@
 """CDP 快速截图通道（同一浏览器上的加速路径）。
 
-背景：bsk 后端的 screenshot 实测约 2000 ms，且与页面内容无关（空白页同样 2 秒），
-成本在扩展侧捕获链路。对同一个标签页用 CDP 直接截图明显更快。
+背景：bsk 后端的 screenshot 实测约 273 ms，常驻 CDP 约 110–154 ms，且复用连接后
+无每次授权确认。对同一个标签页用 CDP 直接截图更快，尤其是批量截图。
 
 本模块不替代 bsk 的操作能力——导航、点击、填表仍由 bsk 完成（复用真实窗口与
 登录态），只有截图走这里。
@@ -32,6 +32,13 @@ from urllib.parse import urlparse
 
 _CONNECT_TIMEOUT_S = 20.0  # 首次 attach 含浏览器端授权确认，实测可达 5 s
 _SHOT_TIMEOUT_S = 10.0
+
+# 截图时若命中这些关键词，说明连接已断裂（浏览器重启/目标关闭），应主动断开以便重连
+_CONNECTION_ERROR_MARKERS = (
+    "target closed", "browser has been closed", "connection closed",
+    "protocol error", "target crashed", "channel closed",
+    "ws closed", "browser closed",
+)
 
 # 常见 Chromium 的 user-data-dir 位置，按优先级
 _PROFILE_CANDIDATES = (
@@ -82,11 +89,13 @@ def discover_cdp_url() -> str | None:
 
 
 def resolve_cdp_url() -> str | None:
-    """是否使用 CDP 通道。
+    """是否使用 CDP 通道（单进程路径）。
 
-    默认**不启用**：Edge 对每个新 CDP 连接都要求人工确认「允许远程调试」，
-    且实测在同一标签页上 CDP 截图（594-834 ms）比 bsk 原生（约 247 ms）更慢。
+    单进程里默认**不启用**：每个进程都要重新连接并等一次授权，得不偿失。
     只有显式设置 `UUC_CDP_URL` 或 `UUC_FAST_SHOT=1` 时才启用，此时才自动发现端点。
+
+    常驻 daemon 不走这里——它在预热阶段直接创建 FastShot 并 connect()，
+    之后所有截图复用同一条连接，所以常驻模式默认启用。
     """
     explicit = cdp_url_from_env()
     if explicit:
@@ -184,6 +193,11 @@ def _norm(u: str) -> str:
         return u
 
 
+def _is_connection_error(msg: str) -> bool:
+    m = msg.lower()
+    return any(k in m for k in _CONNECTION_ERROR_MARKERS)
+
+
 class FastShot:
     """连接一次、复用连接，按 URL 找到目标标签页并截图。"""
 
@@ -193,11 +207,23 @@ class FastShot:
         self._browser = None
         self._last_error: str | None = None
         self._connect_ms: float = 0.0
+        self._ever_connected = False  # 是否曾成功连接过：用于区分"该停用"与"该重连"
         self._pool = None  # 独占线程：Playwright sync API 每个线程只允许一个实例
 
     @property
     def connect_ms(self) -> float:
         return self._connect_ms
+
+    @property
+    def connected(self) -> bool:
+        """连接是否已建立。用于区分「端点不通」与「业务失败（找不到标签页等）」。"""
+        return self._browser is not None
+
+    @property
+    def ever_connected(self) -> bool:
+        """是否曾成功连接过。断连后 connected 变 False，但 ever_connected 仍 True，
+        表示应该重连而非停用。"""
+        return self._ever_connected
 
     @property
     def last_error(self) -> str | None:
@@ -227,6 +253,7 @@ class FastShot:
                 self._cdp_url, timeout=_CONNECT_TIMEOUT_S * 1000)
             dt = (time.perf_counter() - t0) * 1000
             self._connect_ms = dt
+            self._ever_connected = True
             if dt > _CONNECT_TIMEOUT_S * 1000:
                 self._last_error = f"连接耗时 {dt:.0f} ms，超过预期"
             return True
@@ -244,6 +271,7 @@ class FastShot:
                         alt, timeout=_CONNECT_TIMEOUT_S * 1000)
                     self._connect_ms = (time.perf_counter() - t0) * 1000
                     self._cdp_url = alt
+                    self._ever_connected = True
                     self._last_error = None
                     return True
                 except Exception as e2:  # noqa: BLE001
@@ -292,7 +320,9 @@ class FastShot:
                     break
                 if approve_remote_debug_dialog(click=True):
                     break
-        return fut.result(timeout=_CONNECT_TIMEOUT_S + _SHOT_TIMEOUT_S + 15)
+        # 内部最坏情况：首次连接 20s + fallback 20s + 截图 10s；再留 20s 余量，
+        # 否则 future 先超时，真实错误被 "TimeoutError" 掩盖，且后台线程仍占着池子。
+        return fut.result(timeout=_CONNECT_TIMEOUT_S * 2 + _SHOT_TIMEOUT_S + 20)
 
     def _executor(self):
         if self._pool is None:
@@ -333,6 +363,10 @@ class FastShot:
             return os.path.exists(out_path) and os.path.getsize(out_path) > 0
         except Exception as e:  # noqa: BLE001
             self._last_error = f"截图失败: {e}"
+            # 连接断裂时主动断开，否则旧引用让 connected 恒 True，反复失败且不重连。
+            # 本函数在工作线程内执行，_close_partial 里对 Playwright 的操作线程归属正确。
+            if _is_connection_error(str(e)):
+                self._close_partial()
             return False
 
     def _close_partial(self) -> None:
@@ -350,10 +384,18 @@ class FastShot:
         self._pw = None
 
     def close(self) -> None:
-        try:
-            self._executor().submit(self._close_partial).result(timeout=15)
-        except Exception:  # noqa: BLE001
+        if self._pool is None:
+            # 从未连接过：_browser/_pw 都是 None，直接清一次即可，不新建线程池
             self._close_partial()
-        if self._pool is not None:
-            self._pool.shutdown(wait=False)
+            return
+        # max_workers=1：清理任务排在当前任务之后执行；result() 等到两者都完成，
+        # 再由 shutdown(wait=True) 收尾，避免非 daemon 线程阻止进程退出。
+        try:
+            self._pool.submit(self._close_partial).result(
+                timeout=_CONNECT_TIMEOUT_S + _SHOT_TIMEOUT_S + 30)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self._pool.shutdown(wait=True)
+        finally:
             self._pool = None

@@ -107,11 +107,12 @@ class BskDriver:
         # 后续进程（同 scope）复用它，表现为"只多标签页、不反复开窗"。
         # 需要每次独立窗口时设 UUC_BSK_KEEP_SESSION=0。
         self._keep_session = os.environ.get("UUC_BSK_KEEP_SESSION", "1") != "0"
-        # 可选快通道：截图走 CDP（约 174 ms）而不用扩展捕获（约 2000 ms）。
-        # 仅当设置了 UUC_CDP_URL 时启用；失败一次即在本会话内停用，不影响后续动作。
+        # 可选快通道：截图走 CDP（约 110–154 ms）而不用扩展捕获（约 273 ms）。
+        # 仅当设置了 UUC_CDP_URL 或 UUC_FAST_SHOT=1 时启用；连接失败即在本会话内停用。
         self._page_url: str | None = None
         self._fast_shot = None
         self._fast_shot_disabled = False
+        self._fast_shot_error: str | None = None
 
     # ---- 借用租约（默认模式）----
     def find_user_tabs(self, url_part: str | None = None) -> list[dict]:
@@ -614,8 +615,12 @@ class BskDriver:
             self._fast_shot_error = self._fast_shot.last_error
         except Exception as e:  # noqa: BLE001
             self._fast_shot_error = str(e)
-        # 失败一次即在本会话内停用：避免每次截图都为不通的通道多付连接等待
-        self._fast_shot_disabled = True
+        # 只有「从未成功连接过」才停用：反复试只会反复超时。
+        # 找不到标签页、截图超时等业务失败时连接仍在；曾连上后断开则下次重连。
+        # 常驻 daemon 下尤其不能因为一次页面没匹配就永久关掉快通道。
+        fs = self._fast_shot
+        if not fs.connected and not fs.ever_connected:
+            self._fast_shot_disabled = True
         return False
 
     def _evaluate(self, a: Action) -> Observation:
@@ -709,6 +714,13 @@ class BskDriver:
         只清空上下文，会话与窗口留给同 scope 的下一次调用复用。基准脚本、一次性任务
         等需要真正释放会话的调用方，应在 close() 前设 `self._keep_session = False`。
         """
+        # 释放快通道：其线程池是非 daemon 线程、Playwright driver 是外部 node 进程，
+        # 不显式关闭会泄漏。放在所有早退路径之前。
+        if self._fast_shot is not None:
+            try:
+                self._fast_shot.close()
+            finally:
+                self._fast_shot = None
         if not self._session_id:
             return
         # 归还优先级最高：即使后面清理失败，用户标签也要回到原窗口

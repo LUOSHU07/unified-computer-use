@@ -81,12 +81,14 @@ def _prewarm_fast_shot(rt: UnifiedRuntime) -> None:
 
 def serve(port: int, work_dir: str, headless: bool = True, cdp_url: str | None = None) -> None:
     rt = UnifiedRuntime(work_dir, headless=headless, cdp_url=cdp_url)
-    print(f"[ucu] daemon listening on 127.0.0.1:{port} (workdir={work_dir})", flush=True)
-    _prewarm_fast_shot(rt)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", port))
         srv.listen(8)
+        # 端口就绪后再打印，避免"listening"时实际还没 bind。
+        print(f"[ucu] daemon listening on 127.0.0.1:{port} (workdir={work_dir})", flush=True)
+        # 预热是同步的：期间进来的连接在 backlog 排队，预热完成后处理。
+        _prewarm_fast_shot(rt)
         while True:
             conn, _ = srv.accept()
             with conn:
