@@ -165,11 +165,8 @@ class BskDriver:
                     secs = int(self._borrow_timeout)
                     self.borrow(cand, timeout=secs + 30, confirm_timeout=f"{secs}s")
                     self._borrowed_tab = int(cand)
-                    self.select_tab(cand)
-                    obs = self.execute(Action(type="snapshot"))
-                    return {"mode": "borrow", "tab_id": int(cand),
-                            "reason": "用户已确认借用", "count": len(obs.refs)}
                 except (BskError, subprocess.TimeoutExpired) as e:
+                    # borrow 本身失败（未确认/超时/拒绝）：标签未借走，降级自有窗口。
                     first = str(e).splitlines()[0]
                     if ("can display the borrow confirmation" in first
                             or "confirmation_ui_unavailable" in first):
@@ -181,6 +178,19 @@ class BskDriver:
                         fail_reason = "借用未确认（超时/拒绝），已降级为自有窗口"
                     else:
                         fail_reason = f"借用失败：{first[:70]}"
+                else:
+                    # borrow 成功：标签已借走。后续 select/snapshot 失败必须归还，
+                    # 否则会出现「标签被借走却报告自有窗口」的状态不一致。
+                    try:
+                        self.select_tab(cand)
+                        obs = self.execute(Action(type="snapshot"))
+                    except (BskError, subprocess.TimeoutExpired) as e:
+                        self.release_page()
+                        fail_reason = (f"借用成功但快照失败，已归还标签："
+                                       f"{str(e).splitlines()[0][:70]}")
+                    else:
+                        return {"mode": "borrow", "tab_id": int(cand),
+                                "reason": "用户已确认借用", "count": len(obs.refs)}
             else:
                 fail_reason = "没有匹配的用户标签页，使用自有窗口"
 
@@ -301,6 +311,9 @@ class BskDriver:
                 self._context_id = None
                 self._observation_id = None
                 self._refs = []
+                # 会话被外部结束（bsk close 会归还借用标签），本地借用状态一并清空，
+                # 否则下次 attach_page 会误以为仍在借用而跳过 borrow。
+                self._borrowed_tab = None
             # 原生对话框挂起不是失败：动作在等 dialog 决定，重复派发会重复业务动作。
             # 注意 code 可能嵌在 action.error 里，顶层未必有。
             code = (out.get("code")
@@ -467,6 +480,15 @@ class BskDriver:
     def _refs_obs(self) -> list[Ref]:
         return [Ref(id=f"@{ref}", kind=role, name=name, extra={"bsk_ref": ref})
                 for ref, role, name in self._refs]
+
+    def invalidate_snapshot(self) -> None:
+        """人工接管期间失效旧引用：交还后 agent 必须重新 snapshot。
+
+        与 Playwright 后端的 invalidate_snapshot 语义对齐：清空缓存引用，
+        使后续 @eN 动作报「重新 snapshot」，绝不带着过期引用继续点。
+        """
+        self._refs = []
+        self._ref_identities = {}
 
     def _target_ref(self, target: str) -> dict:
         """@eN → {'ref': 'eN'}；否则当作 CSS 选择器 → {'selector': target}。"""

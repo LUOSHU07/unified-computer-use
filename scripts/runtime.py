@@ -45,9 +45,21 @@ class UnifiedRuntime:
         return self._bsk
 
     def attach_bsk_page(self, url: str, tab_id=None, prefer_borrow: bool | None = None) -> dict:
-        """按窗口策略取得可操作页面；借用需用户在浏览器确认，未确认则自动降级。"""
-        return self._bsk_driver().attach_page(url, tab_id=tab_id,
-                                              prefer_borrow=prefer_borrow)
+        """按窗口策略取得可操作页面；借用前先过人工授权门（borrow_confirm）。
+
+        借用真实窗口/标签页是碰用户数据的高风险动作，必须先经 borrow_confirm
+        人工 approve（fail-closed、可审计），不通过则降级自有窗口（不碰用户窗口）。
+        """
+        d = self._bsk_driver()
+        want_borrow = (prefer_borrow if prefer_borrow is not None
+                       else (d._window_mode in ("borrow", "auto")))
+        if want_borrow:
+            try:
+                self.human.execute(Action(type="borrow_confirm", target=url))
+            except (PermissionError, TimeoutError):
+                # 授权被拒/超时：fail-closed，改走自有窗口，绝不静默借用。
+                prefer_borrow = False
+        return d.attach_page(url, tab_id=tab_id, prefer_borrow=prefer_borrow)
 
     def execute(self, a: Action) -> Observation:
         if a.type in _HUMAN_TYPES:
@@ -56,6 +68,12 @@ class UnifiedRuntime:
         if driver == "desktop":
             return self.desktop.execute(a)
         if driver == "bsk":
+            # bsk 借用用户窗口时同样受控制权约束：人工接管期间变更动作阻塞，
+            # 交还后失效旧引用（迫使重新 snapshot），与 Playwright 后端一致。
+            if a.type in _MUTATING_BROWSER:
+                waited, _ = self.control.wait_agent(timeout=float(a.meta.get("control_timeout", 300)))
+                if waited:
+                    self._bsk_driver().invalidate_snapshot()
             return self._bsk_driver().execute(a)
         # 浏览器（Playwright 兜底）变更型动作前检查控制权：人工接管时阻塞；交还后失效旧快照。
         if a.type in _MUTATING_BROWSER:
