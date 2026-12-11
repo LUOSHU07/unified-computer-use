@@ -108,34 +108,20 @@ def test_bug3_borrow_ok_snapshot_fail_releases():
     assert r["mode"] == "own", "归还后按自有窗口返回"
 
 
-def test_bug4_attach_requires_borrow_confirm():
-    """Bug4 修复：attach_bsk_page 借用前先过 borrow_confirm 授权门。"""
+def test_attach_bsk_page_no_forced_borrow_confirm():
+    """借用确认门是 bsk 浏览器弹窗（点一下），不强制前置 borrow_confirm 文件门。"""
     rt = _mk_rt()
     bsk_drv = mock.Mock()
     bsk_drv._window_mode = "borrow"
-    bsk_drv.attach_page = mock.Mock(return_value={"mode": "borrow", "tab_id": 42})
+    bsk_drv.attach_page = mock.Mock(return_value={"mode": "borrow"})
     rt._bsk = bsk_drv
-    rt.human.execute.return_value = mock.Mock()  # 人工 approve
     rt.attach_bsk_page("http://x/")
-    assert rt.human.execute.call_count == 1, "借用前应先过 borrow_confirm"
-    assert bsk_drv.attach_page.call_count == 1, "approve 后应继续借用"
-
-
-def test_bug4_borrow_denied_falls_back_own():
-    """Bug4 修复：borrow_confirm 被拒/超时则降级自有窗口，绝不静默借用。"""
-    rt = _mk_rt()
-    bsk_drv = mock.Mock()
-    bsk_drv._window_mode = "borrow"
-    bsk_drv.attach_page = mock.Mock(return_value={"mode": "own"})
-    rt._bsk = bsk_drv
-    rt.human.execute.side_effect = PermissionError("人工拒绝借用")
-    rt.attach_bsk_page("http://x/")
-    _, kwargs = bsk_drv.attach_page.call_args
-    assert kwargs["prefer_borrow"] is False, "拒绝后应降级自有窗口"
+    assert rt.human.execute.call_count == 0, "不应强制 borrow_confirm（体验回归）"
+    assert bsk_drv.attach_page.call_count == 1, "直接 attach_page（点 bsk 弹窗）"
 
 
 def test_attach_page_direct_borrow_todo():
-    """attach_page 自身仍直接 borrow（bsk 浏览器弹窗是执行确认）；授权门已前移到 runtime。"""
+    """attach_page 直接 borrow，人工确认由 bsk 浏览器弹窗承载。"""
     d = _mk_bsk()
     d.borrow = mock.Mock(return_value={"ok": True})
     d.select_tab = mock.Mock(return_value={"ok": True})
