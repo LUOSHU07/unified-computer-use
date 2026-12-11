@@ -127,7 +127,7 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 
 ## 安全规则（必须遵守）
 
-- **borrow_confirm 默认 fail-closed**：操作真实窗口/标签页前，调用方须显式执行 `borrow_confirm` 并等人工 approve；超时/拒绝即 `PermissionError`。它**不是自动拦截器**，不会强制阻止 `--cdp`。
+- **借用确认 = 浏览器弹窗（点一下）**：bsk 后端借用用户标签时，`tab borrow` 弹出浏览器确认框，用户点「允许」即确认，**无需命令行**。`borrow_confirm` 是**可选的文件门**（默认 fail-closed），仅当 agent 需要比弹窗更高一档的显式授权时才主动调用；`attach_page` 不强制前置它。
 - **不碰真实默认 profile**：浏览器驱动用 Playwright 独立实例，不注入用户的日常登录态。
 - **request_help**：验证码/登录/需要人工判断的步骤，发 `request_help` 交回人工，不硬闯。
 - **错误统一返回**：所有异常转为 `{"ok":false,"error":"..."}`（exit 1），agent 据此判读，不要靠猜。
@@ -137,6 +137,7 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 - 桌面驱动只支持 Windows UIA 暴露的控件与 Control Pattern；不保证适配自绘界面、远程图像、Citrix 等场景，macOS/Linux 需另接后端。
 - 浏览器 `observe` 已实现为**结构化优先 + 视觉兜底**：结构化足够返回 `@eN` 引用，结构化不足（canvas 主导、无交互元素、或 `meta.force_vision=true`）才截图，由调用方做视觉分析。桌面 `press/screenshot/evaluate/observe` 尚未实现，预留动作会明确报错。
 - 人工协作分两通道：**问答门**（`borrow_confirm`/`request_help` 落盘 `<workdir>/hre/req_<id>.json`、`ucu answer` 应答）与**控制权通道**（`ucu handoff --to human|agent` 随时接管/交还，`cooperate` 让出并等交还）。两者均默认 fail-closed，`meta.timeout`（秒，默认 300）控制等待上限。尚无图形化授权 UI，人工通过 CLI/文件应答。
+- **bsk 窗口复用**：`UUC_BSK_KEEP_SESSION=1`（默认）下，一个 scope 的 Agent Window **只建一次、跨调用复用**，不会每次操作都新开窗口。想每次独立窗口设 `=0`。借用是「移入式」——`tab borrow` 把用户标签移入 Agent Window、`tab return` 归还；**原地借用（不新建窗口、在用户窗口直接操作）bsk 0.6.0 尚不支持**（动作命令报 `permission_denied: Actions require an owned task tab`），需求见 `references/in-place-borrow-request.md`。
 - daemon 需在**能 breakaway 的持久宿主**里运行；受限沙箱只能 in-process。daemon 绑定 127.0.0.1 但无认证，只在可信本机启动。
 - 浏览器快照基于无障碍树（`aria_snapshot(mode='ai')`），最多 40 个可动作角色，`@eN` 经 `get_by_ref` 惰性重解析、不持有 ElementHandle；每次返回 `meta.version`（可动作树签名），`meta.cache=true` 时若树未变只回 `meta.unchanged=true` 版本标记、不重发整树（省 token），调用方复用上次 `@eN`。桌面递归快照最多 50 个、深度≤15。无标签控件 / canvas 等树为空处需 `observe` 视觉兜底。
 - 桌面窗口绑定以新启动进程 PID 为最高优先级；应用复用旧进程或由启动器转交新进程时，必须显式传 `meta.allow_reuse=true`，候选新窗口须匹配已有实例 PID 或目标 exe 名称，否则安全失败。可用 `meta.args` 和精确 `meta.window_name` 指定任务自有文件，测试禁止启动空白 Notepad 操作其恢复会话。
