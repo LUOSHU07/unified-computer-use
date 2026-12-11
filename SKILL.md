@@ -68,7 +68,7 @@ echo '{"type":"snapshot"}' | python scripts/ucu.py run
    ```bash
    # 复用优先：已有 daemon 直接复用，没有才 detach 启动并等预热完成。
    # 每个任务开头调一次，之后全程用 call——避免每次任务重启 daemon 都重连 CDP、再弹一次授权框。
-   python scripts/ucu.py ensure-daemon --port 52810 --workdir <workdir>
+   python scripts/ucu.py ensure-daemon
    # 其它进程发动作，浏览器/应用状态跨调用复用
    python scripts/ucu.py call --json '{"type":"navigate","target":"https://example.com"}'
    python scripts/ucu.py call --json '{"type":"snapshot"}'
@@ -76,7 +76,12 @@ echo '{"type":"snapshot"}' | python scripts/ucu.py run
    # 测试不要直接启动空白 Notepad：它可能恢复用户已有文档。
    ```
    daemon 需在能 breakaway 的持久宿主里运行（受限沙箱只能 in-process）。`ensure-daemon` 返回
-   `status=reused`（已复用）或 `status=started`（刚启动、预热已完成）；启动日志在 `<workdir>/daemon.log`。
+   `status=reused`（已复用）或 `status=started`（刚启动、预热已完成）；启动日志在默认
+   workdir 的 `daemon.log`。
+
+   **统一约定（复用生效的前提）**：所有 agent **省略 `--workdir` 与 `--port`**，用同一个默认值
+   （workdir=`%LOCALAPPDATA%\ucu\work`，port=52810）。`ensure-daemon` 按「同 workdir + 同端口」
+   判断是否复用；各自传不同 workdir 会各起一个 daemon、各连一次 CDP、各弹一次授权框。
 
 ## 接管已打开的浏览器（CDP）
 
@@ -155,7 +160,7 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 
 ```bash
 # 复用优先：已有 daemon 直接复用；没有才 detach 启动，启动时连接一次（弹一次授权框、自动点掉）
-python scripts/ucu.py ensure-daemon --port 52810 --workdir <workdir>
+python scripts/ucu.py ensure-daemon
 ```
 
 启动日志出现 `[ucu] CDP 快通道已就绪，截图复用此连接` 即生效，之后所有

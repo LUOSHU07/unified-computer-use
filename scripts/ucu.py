@@ -36,7 +36,11 @@ DEFAULT_PORT = 52810
 
 
 def _default_workdir() -> str:
-    return os.path.join(tempfile.gettempdir(), "ucu-work")
+    # 统一共享位置：同用户所有 agent 共用的默认 workdir，是 daemon 复用优先的前提
+    # （ensure-daemon 按"同 workdir + 同端口"判断是否复用）。不用 %TEMP%（可能被磁盘
+    # 清理清掉），用 %LOCALAPPDATA%（持久、同用户共享）。
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("USERPROFILE") or tempfile.gettempdir()
+    return os.path.join(base, "ucu", "work")
 
 
 def _load_action(args) -> dict:
