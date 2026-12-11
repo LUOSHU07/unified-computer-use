@@ -104,7 +104,7 @@ Win11 记事本是**打包应用 + 单实例 + 标签页**，实测：`notepad.e
 
 ```powershell
 # 前置：在 Chrome/Edge 中打开 BrowserSkill 扩展并连接，`bsk status` 的 browsers connected ≥ 1
-cd <repo>/scripts
+cd <repo>\scripts
 python test_bsk.py            # 10 项纯逻辑，无需浏览器
 python test_bsk_boundary.py   # 31 项真实链路，exit 2 表示前置条件未满足
 ```

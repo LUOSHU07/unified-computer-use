@@ -144,7 +144,7 @@ cooperate sync 115.5（未变化快路径，含 70 ms 底价 → 净 45 ms）
 ## 九、复现
 
 ```powershell
-cd <repo>/benchmarks
+cd <repo>\benchmarks
 # 阶段（每次一个命令，避免长调用）
 python bench_stress.py --stage spawn     --n 50
 python bench_stress.py --stage bsk-small --n 50

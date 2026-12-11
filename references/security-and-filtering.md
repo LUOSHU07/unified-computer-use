@@ -56,13 +56,13 @@ AdGuard 5.x 是 Manifest V3 扩展。MV3 用 `declarativeNetRequest` 取代了 `
 
 | DNS | 解析 `www.baidu.com` 耗时 |
 |---|---|
-| 本地网关 `<gateway>`（当前在用） | **4.5 ms** |
+| 本地网关 <gateway>（当前在用） | **4.5 ms** |
 | AdGuard DNS 94.140.14.14 | 236.7 ms（首次 2 014 ms） |
 | AdGuard DNS 94.140.15.15 | 220.1 ms |
 
 换成 AdGuard DNS 会让每次冷解析慢约 50 倍，换来的是"拦截已知恶意域"这一项能力；
 而 Defender 网络保护提供同类能力、作用于所有进程（含 Electron 的 Hermes）、
-且不改变 DNS 解析路径，因此代价为零。故本机采用 D，DNS 保持 `<gateway>` 未改。
+且不改变 DNS 解析路径，因此代价为零。故本机采用 D，DNS 保持 <gateway> 未改。
 
 ### 实际落地状态
 

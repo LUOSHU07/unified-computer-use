@@ -596,17 +596,17 @@ class BskDriver:
                            meta={"backend": "bsk", "fast_path": False})
 
     def _try_fast_shot(self, path: str) -> bool:
-        """尝试 CDP 快通道截图。未配置、失败或不可用均返回 False 由调用方回退。"""
+        """尝试 CDP 快通道截图。找不到端点、失败或不可用均返回 False 由调用方回退。"""
         if self._fast_shot_disabled:
             return False
         try:
-            from .fast_shot import FastShot, cdp_url_from_env
+            from .fast_shot import FastShot, resolve_cdp_url
         except ImportError:
-            from drivers.fast_shot import FastShot, cdp_url_from_env  # type: ignore
-        cdp = cdp_url_from_env()
-        if not cdp:
-            return False
+            from drivers.fast_shot import FastShot, resolve_cdp_url  # type: ignore
         if self._fast_shot is None:
+            cdp = resolve_cdp_url()
+            if not cdp:
+                return False
             self._fast_shot = FastShot(cdp)
         try:
             if self._fast_shot.capture(self._page_url, path):

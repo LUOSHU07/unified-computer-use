@@ -86,7 +86,7 @@
 
 ## 七、与旧记录、其他工具的关系及限制
 
-- 旧记录来自另一个本地仓库的历史基准文档（`BENCH.md`），代码版本、页面及有头/无头条件不完全相同。当前 snapshot 相对旧 3.7 ms 的比值是**显著异常和优化信号**，不是严格受控跨版本测量。
+- 旧记录来自 `<workdir>/bohrium/unified-agent-runtime/BENCH.md`，代码版本、页面及有头/无头条件不完全相同。当前 snapshot 相对旧 3.7 ms 的比值是**显著异常和优化信号**，不是严格受控跨版本测量。
 - 本轮没有安装或同场运行 agent-browser、Playwright CLI、browser-use、UFO、UiPath，故**没有**跨工具优劣或速度倍数结论。
 - 未测真实互联网导航、Shadow DOM/iframe、不同快照元素规模、视觉模型推理、内存/CPU 长期曲线、真实 Office/科研应用。桌面结果只对应 Windows Notepad 的任务文档路径。
 - 批量句柄原型未替代现有生产代码；起进程数、元素复杂度与用户机器负载变化都会影响结果。生产修改后必须重跑基准，不可以将原型数值写入产品能力声明。
@@ -100,7 +100,7 @@
 - 异常清理及清理前数据：`results/cleanup-validation.json`、`results/raw-results-pre-cleanup-fix.json`；主脚本/剖析已经在修复后重跑，报告按最新结果更新。
 
 ```powershell
-cd <repo>/benchmarks
+cd <repo>\benchmarks
 python test_cleanup.py
 python run_benchmark.py
 python profile_snapshot.py

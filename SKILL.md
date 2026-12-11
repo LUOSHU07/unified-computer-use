@@ -95,7 +95,7 @@ python scripts/ucu.py serve --cdp http://localhost:9222 --port 52810   # daemon 
 `ucu session` 打开**可见浏览器**常驻，逐行 JSON 动作 → 观察。人工有两种协作方式：
 
 ```bash
-python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headless 关掉
+python scripts/ucu.py session --workdir <workdir>\ucu-session   # 默认有头；--headless 关掉
 # 就绪后 stdout 输出 {"event":"ready","headed":true,"workdir":...,"hre":...}
 {"type":"navigate","target":"https://example.com"}
 {"type":"snapshot"}
@@ -137,29 +137,53 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 
 `playwright>=1.65`。`@eN` 引用依赖 `Page.get_by_ref`，实测 **1.62.0 没有、1.65.1 有**；低于下限时所有 `@eN` 动作不可用。`ucu doctor` 会做**能力检测**而非只查能否 import，缺该 API 时报 `MISSING get_by_ref` 并给出升级命令，返回码 1。
 
-### bsk 后端的 screenshot 有约 2 秒固定开销
+### bsk 后端的 screenshot 耗时
 
-bsk 的 `screenshot` 实测 **约 2000 ms**，且与页面内容无关：空白页 1990 ms、正常页面 2001 ms、GitHub 首页 2015 ms，三者几乎相同。同一页面用 Playwright 后端只要 **174 ms**。
+当前实测 **273 ms**（example.com，n=8，范围 223–325 ms）。改用常驻 CDP 快通道后为 **110–154 ms**，见下一节。
 
-已排除的原因：CLI/daemon 通路（`status` 39 ms、`evaluate` 97 ms 均正常）、窗口是否在前台（差异 7.7 ms）、数据量（空白页同样 2 秒）、PNG 编码（产物仅 155–182 KB）。成本在扩展侧截图链路：捕获前经 `Af` 做 overlay begin/end，并经 `Nf` 以 `{format:'png', maxWidth:32, maxHeight:32}` 先占用一次预览。
+早期曾记录「约 2000 ms 固定开销」（空白页 1990 ms、正常页 2001 ms、GitHub 首页 2015 ms 几乎相同），据此推断成本在扩展侧捕获链路（捕获前经 `Af` 做 overlay begin/end，并经 `Nf` 以 `{format:'png', maxWidth:32, maxHeight:32}` 先占用一次预览）。**该结论在禁用 AdGuard 扩展后不再复现**，2 秒这一数量级应视为当时环境的产物，不要据此做预算或选型。
 
-没有 CLI 参数能绕过：`--timeout` 是 `--full-page` 的必选依赖，`--full-page` 又要求显式 `--observation`，单独使用都会立即报参数错误退出。**排查提示**：测这类参数组合时必须检查返回码，否则「36 ms 就返回」其实是快速失败，会被误读成性能提升。
+排查提示：测 `--full-page` 这类参数组合时必须检查返回码，否则「36 ms 就返回」其实是参数校验失败，会被误读成性能提升。
 
-需要频繁截图时走 `--driver browser`（Playwright）或在 `--cdp` 下直接调 CDP；用 bsk 时按约 2 秒/张预算时间。
+#### 加速路径：常驻 CDP 快通道（推荐）
 
-#### 尝试过但不可行的加速路径（本机实测，勿重复投入）
+同一标签页实测（example.com，n=8）：bsk `screenshot` **273 ms**，CDP **110–154 ms**。
+走常驻 daemon 时截图复用同一条 Playwright 连接：
 
-为了让「bsk 操作 + 快速截图」在同一实例上共存，试了三条路，均失败：
+```bash
+python scripts/ucu.py serve --port 52810 --workdir <workdir>   # 启动时常驻连接一次
+```
+
+启动日志出现 `[ucu] CDP 快通道已就绪，截图复用此连接` 即生效，之后所有
+`{"type":"screenshot","meta":{"driver":"bsk"}}` 请求都走 CDP，返回 `meta.backend="cdp"`。
+
+端点来自浏览器的 `DevToolsActivePort`（第一行端口，第二行 `/devtools/browser/<uuid>`），
+每次连接前重读——UUID 随浏览器重启变化。该服务器的 `/json/version` 返回 **404**，
+必须用文件里的 `ws://` 端点直连；也不要加 `--remote-debugging-port`，实测它会压制
+`edge://inspect` 开关提供的服务器。
+
+每次新建 CDP 连接，Edge 都弹「是否允许远程调试?」确认框，且它出现在浏览器所在显示器
+（多屏时可能是副屏）。常驻模式下由程序自动定位并点掉该框；需手动确认时设
+`UUC_AUTO_APPROVE_CDP=0`。关闭快通道用 `UUC_FAST_SHOT=0`。
+
+实现要点（改动前必读）：
+
+- Playwright sync API **每个线程只允许一个实例**。daemon 里 `BrowserDriver` 已占用主线程，
+  `FastShot` 必须在自己的线程池里执行，否则报 `using Playwright Sync API inside the asyncio loop`。
+- 临时目录要指向确定可写的位置（默认 `./.ucu-tmp`）。Playwright 的 Node 子进程在受限环境下
+  往 C: 用户目录建临时目录会被拒，症状是 connect 卡在 `<ws connecting>` 直到超时，
+  错误信息只显示 Timeout。
+- 停在 `ntp.msn.cn` 这类带动画背景的页面上，`Page.screenshot` 会挂到超时；这是页面问题，
+  不是通道问题。
+
+#### 已验证不可行的路径（勿重复投入）
 
 | 方案 | 做法 | 结果 |
 |---|---|---|
-| Windows 截窗 | `PrintWindow(hwnd, PW_RENDERFULLCONTENT)` | 53.7 ms，**页面区域全白**；Chromium 的 GPU 合成内容抓不到，只有工具栏有像素 |
-| 标准 CDP 发现 | 探测 `127.0.0.1:<port>/json/version` | 全 404；显式 `--remote-debugging-port` 在 Edge 136+ 的默认 profile 上被忽略 |
-| 直连 inspect 端点 | 读 `DevToolsActivePort`（端口 + `/devtools/browser/<uuid>`）后 `connect_over_cdp(ws://...)` | WebSocket 握手超时 30 s；其它路径返回 403。该端点是 Edge 的 MCP 专用协议，不是标准 CDP |
+| Windows 截窗 | `PrintWindow(hwnd, PW_RENDERFULLCONTENT)` | 53.7 ms，但**页面区域全白**；Chromium 的 GPU 合成内容抓不到，只有浏览器栏有像素 |
+| 标准 CDP 发现 | 探测 `127.0.0.1:<port>/json/version` | 全 404；显式 `--remote-debugging-port` 在 Edge 136+ 默认 profile 上被忽略，且会压制 inspect 服务器 |
 
-根因是平台限制：**bsk 扩展只装在默认 profile，而标准 CDP 端口在默认 profile 上被 Edge 关闭**。同一个实例里二者无法同时具备。
-
-`drivers/fast_shot.py` 保留为可选通道：它接受任意标准 CDP 端点（`UUC_CDP_URL`），失败会自动回退到 bsk 路径且在本会话内停用，不影响正确性。若将来在独立 profile 或允许调试端口的浏览器上使用，可直接生效；Playwright 独立实例实测截图 **173.8 ms**（同页面 bsk 2020 ms，差 11.6 倍）。
+单次进程（非 daemon）不要启用快通道：每个进程都要重新连接并等一次授权，得不偿失。
 
 ## 验证
 

@@ -40,9 +40,49 @@ def send_msg(conn: socket.socket, obj: dict) -> None:
     conn.sendall(struct.pack(">I", len(data)) + data)
 
 
+def _prewarm_fast_shot(rt: UnifiedRuntime) -> None:
+    """在常驻进程里一次性建立 CDP 连接。
+
+    Edge 对每个新 CDP 连接都要求人工确认「允许远程调试」。常驻 daemon 把这次确认
+    集中在启动时完成，之后所有截图请求复用同一条 Playwright 连接——这是把快通道
+    "固化"的关键；否则每个客户端进程都要重连一次、再点一次。
+
+    常驻模式下默认启用（连接只建一次，代价可接受），并默认自动点掉授权框：
+    用户启动本服务即表示接受该授权。需要完全手动时设 ``UUC_FAST_SHOT=0``。
+
+    实测（example.com，同一标签页）：bsk 273 ms，CDP 140 ms。
+    """
+    if os.environ.get("UUC_FAST_SHOT", "").strip() == "0":
+        print("[ucu] UUC_FAST_SHOT=0，截图走 bsk 原生路径", flush=True)
+        return
+    try:
+        from drivers.fast_shot import FastShot, discover_cdp_url
+    except ImportError:
+        return
+    url = os.environ.get("UUC_CDP_URL") or discover_cdp_url()
+    if not url:
+        print("[ucu] 未发现 CDP 端点，截图走 bsk 原生路径", flush=True)
+        return
+    # 常驻场景默认自动确认授权框；显式设置为 0 时保留手动确认
+    if "UUC_AUTO_APPROVE_CDP" not in os.environ:
+        os.environ["UUC_AUTO_APPROVE_CDP"] = "1"
+    try:
+        drv = rt._bsk_driver()
+        drv._fast_shot = FastShot(url)
+        if drv._fast_shot.connect():
+            print(f"[ucu] CDP 快通道已就绪，截图复用此连接（连接 {drv._fast_shot.connect_ms:.0f} ms）",
+                  flush=True)
+        else:
+            drv._fast_shot_disabled = True
+            print(f"[ucu] CDP 快通道不可用，回退 bsk: {drv._fast_shot.last_error}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[ucu] CDP 预热异常，回退 bsk: {type(e).__name__}: {e}", flush=True)
+
+
 def serve(port: int, work_dir: str, headless: bool = True, cdp_url: str | None = None) -> None:
     rt = UnifiedRuntime(work_dir, headless=headless, cdp_url=cdp_url)
     print(f"[ucu] daemon listening on 127.0.0.1:{port} (workdir={work_dir})", flush=True)
+    _prewarm_fast_shot(rt)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", port))

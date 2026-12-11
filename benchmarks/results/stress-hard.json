@@ -1,0 +1,151 @@
+{
+  "summary": {
+    "seed": 1210,
+    "phases": [
+      "p2",
+      "p3",
+      "p4",
+      "p5",
+      "p6",
+      "p7"
+    ],
+    "total_checks": 9,
+    "violations": 1,
+    "gaps": 0,
+    "slow": 0
+  },
+  "metrics": {
+    "p2": {
+      "count": 40,
+      "median_ms": 169.3,
+      "p95_ms": 297.5
+    },
+    "p3": {
+      "actions": 150,
+      "fails": 0,
+      "wall_s": 4.0,
+      "actions_per_s": 38.0
+    },
+    "p4": {
+      "base_rss_mb": 0.0,
+      "final_rss_mb": 0.0,
+      "rss_delta_mb": 0.0,
+      "handle_delta": 0,
+      "samples": [
+        {
+          "i": 0,
+          "rss_mb": 0.0,
+          "handles": 0
+        },
+        {
+          "i": 50,
+          "rss_mb": 0.0,
+          "handles": 0
+        },
+        {
+          "i": 100,
+          "rss_mb": 0.0,
+          "handles": 0
+        },
+        {
+          "i": 150,
+          "rss_mb": 0.0,
+          "handles": 0
+        },
+        {
+          "i": 200,
+          "rss_mb": 0.0,
+          "handles": 0
+        }
+      ]
+    },
+    "p5": {
+      "clean_error": 0,
+      "landed": 8,
+      "hang": 0,
+      "weird": 0
+    },
+    "p6": {
+      "refs": [
+        [
+          "@e1",
+          "textbox",
+          ""
+        ],
+        [
+          "@e2",
+          "button",
+          "IB"
+        ],
+        [
+          "@e3",
+          "button",
+          "SD"
+        ]
+      ],
+      "snapshot_ms": 61.5
+    },
+    "p7": {
+      "source": "vision",
+      "needs_vision": true,
+      "reason": "canvas_dominated",
+      "ms": 42.5
+    }
+  },
+  "rows": [
+    {
+      "phase": "p2",
+      "check": "引用上限 ≤40",
+      "status": "PASS",
+      "detail": "count=40"
+    },
+    {
+      "phase": "p2",
+      "check": "2050 元素快照延迟",
+      "status": "PASS",
+      "detail": "median=169.3ms p95=297.5ms"
+    },
+    {
+      "phase": "p2",
+      "check": "末位引用动作正确",
+      "status": "PASS",
+      "detail": "fill@@e40 读回='vv' err=None"
+    },
+    {
+      "phase": "p3",
+      "check": "150 次连续动作",
+      "status": "PASS",
+      "detail": "失败 0 次, 总耗时 4.0s, 38.0 动作/秒"
+    },
+    {
+      "phase": "p4",
+      "check": "RSS 增量 <80MB",
+      "status": "PASS",
+      "detail": "0.0 -> 0.0 MB (+0.0)"
+    },
+    {
+      "phase": "p4",
+      "check": "句柄增量 <100",
+      "status": "PASS",
+      "detail": "0 -> 0 (+0)"
+    },
+    {
+      "phase": "p5",
+      "check": "导航竞态不变量",
+      "status": "PASS",
+      "detail": "{\"clean_error\": 0, \"landed\": 8, \"hang\": 0, \"weird\": 0}"
+    },
+    {
+      "phase": "p6",
+      "check": "阶段崩溃",
+      "status": "VIOLATION",
+      "detail": "TypeError: cannot unpack non-iterable Ref object"
+    },
+    {
+      "phase": "p7",
+      "check": "canvas 视觉兜底",
+      "status": "PASS",
+      "detail": "source=vision needs_vision=True reason=canvas_dominated artifact=<workdir>\\bohrium\\unified-computer-use\\benchmarks\\.stress-work\\rt/tmp\\observe.png"
+    }
+  ]
+}
