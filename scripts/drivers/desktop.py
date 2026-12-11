@@ -30,6 +30,14 @@ _INTERACTIVE_TYPES = {
     "ListItemControl",
 }
 
+# 桌面 navigate 的本质是"启动任意可执行文件"。默认拒绝解释器类程序，
+# 防止被诱导的 agent 动作通过 cmd/powershell/脚本宿主执行任意命令。
+# 确需启动设 UUC_ALLOW_DANGEROUS_EXEC=1。
+_DANGEROUS_EXECUTABLES = {
+    "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe",
+    "mshta.exe", "regsvr32.exe", "rundll32.exe", "bash.exe", "wt.exe",
+}
+
 
 def _exe_name(pid: int) -> str:
     """返回进程可执行文件名（小写）；查询失败返回空串。"""
@@ -53,6 +61,7 @@ def _title_key(name: str) -> tuple[str, str]:
     Windows 11 记事本标题是否带 .txt 取决于系统“隐藏已知文件扩展名”设置，
     故比较时忽略扩展名，避免绑定随机器设置漂移。
     """
+    name = name or ""
     base, sep, app = name.partition(" - ")
     if not sep:
         return name.strip().casefold(), ""
@@ -94,68 +103,107 @@ class DesktopDriver:
                 continue
         return windows
 
+    def _terminate_process(self) -> None:
+        """终止并清空 Popen 出来的进程，避免孤儿进程累积。"""
+        if self._process is not None:
+            try:
+                if self._process.poll() is None:
+                    self._process.terminate()
+            except Exception:  # noqa: BLE001
+                pass
+            self._process = None
+
+    def _cleanup_owned(self) -> None:
+        """清理上一次自己持有的窗口与进程（复用绑定窗口不动）。"""
+        if self.window is not None and self._owns_window:
+            try:
+                self.window.GetWindowPattern().Close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._terminate_process()
+        self.window = None
+        self._owns_window = False
+        self._refs = {}
+
     def _launch(self, a: Action) -> Observation:
         if not a.target:
             raise ValueError("桌面 navigate 需要 target=应用可执行文件路径")
+        exe_name = os.path.basename(a.target).casefold()
+        if exe_name in _DANGEROUS_EXECUTABLES and os.environ.get("UUC_ALLOW_DANGEROUS_EXEC") != "1":
+            raise ValueError(
+                f"桌面 navigate 拒绝启动解释器类程序 {exe_name}；"
+                f"确需启动设 UUC_ALLOW_DANGEROUS_EXEC=1"
+            )
         class_name = a.meta.get("class_name", "Notepad")
         expected_name = a.meta.get("window_name")
         args = a.meta.get("args", [])
         if not isinstance(args, list) or any(not isinstance(x, str) for x in args):
             raise ValueError("桌面 navigate 的 meta.args 必须是字符串列表")
+        # 重复 navigate 前先清掉上一次自己持有的窗口与进程，避免孤儿进程累积
+        self._cleanup_owned()
         baseline_windows = self._top_windows(class_name)
         before = {c.NativeWindowHandle for c in baseline_windows}
         baseline_pids = {c.ProcessId for c in baseline_windows}
         self._process = subprocess.Popen([a.target, *args])
         self._refs = {}
-        exe_name = os.path.basename(a.target).casefold()
         launched_pids = {self._process.pid}
         deadline = time.monotonic() + 15
         chosen = None
         binding = None
-        while time.monotonic() < deadline:
-            # 启动进程可能把窗口交给自己的子进程（打包应用/单实例转交）。
-            if psutil is not None:
-                try:
-                    launched_pids |= {c.pid for c in
-                                      psutil.Process(self._process.pid).children(recursive=True)}
-                except Exception:  # noqa: BLE001
-                    pass
-            all_windows = self._top_windows(class_name)
-            new_windows = [c for c in all_windows if c.NativeWindowHandle not in before]
-            candidates = [
-                c for c in all_windows
-                if not expected_name or _title_key(c.Name) == _title_key(expected_name)
-            ]
-            # 进程身份永远是最高优先级，防止把外部同类新窗口误认为本任务窗口。
-            same_pid = [c for c in candidates if c.ProcessId in launched_pids]
-            if len(same_pid) == 1:
-                chosen = same_pid[0]
-                binding = "pid" if chosen.ProcessId == self._process.pid else "pid-child"
-                break
-            if len(same_pid) > 1:
-                raise RuntimeError("启动进程名下出现多个同类新窗口，为避免误操作已停止绑定")
-            # UWP/单实例应用（如 Win11 记事本）常把新文档开进**已存在窗口**的标签页，
-            # hwnd 不变、只有标题改成新文档名，因此不能用“新窗口”作为判据。
-            # 判据改为：标题等于本次唯一文件名（uuid 命名，不可能与用户文档撞名）
-            # + 窗口进程 exe 与启动目标同名 + 唯一候选，且必须调用方显式 allow_reuse。
-            if a.meta.get("allow_reuse", False) and candidates:
-                exe_hits = [c for c in candidates if _exe_name(c.ProcessId) == exe_name]
-                if os.environ.get("UCU_DEBUG_BIND"):
-                    print(f"[bind] candidates={[(c.ProcessId, c.Name) for c in candidates]} "
-                          f"exe_hits={[c.ProcessId for c in exe_hits]} exe={exe_name!r}", flush=True)
-                if len(exe_hits) == 1:
-                    chosen = exe_hits[0]
-                    binding = "confirmed-exe-title"
+        try:
+            while time.monotonic() < deadline:
+                # 启动进程可能把窗口交给自己的子进程（打包应用/单实例转交）。
+                if psutil is not None:
+                    try:
+                        launched_pids |= {c.pid for c in
+                                          psutil.Process(self._process.pid).children(recursive=True)}
+                    except Exception:  # noqa: BLE001
+                        pass
+                all_windows = self._top_windows(class_name)
+                new_windows = [c for c in all_windows if c.NativeWindowHandle not in before]
+                candidates = [
+                    c for c in all_windows
+                    if not expected_name or _title_key(c.Name) == _title_key(expected_name)
+                ]
+                # 进程身份永远是最高优先级，防止把外部同类新窗口误认为本任务窗口。
+                same_pid = [c for c in candidates if c.ProcessId in launched_pids]
+                if len(same_pid) == 1:
+                    chosen = same_pid[0]
+                    binding = "pid" if chosen.ProcessId == self._process.pid else "pid-child"
                     break
-                if len(exe_hits) > 1:
-                    raise RuntimeError(
-                        "同一 exe 名下出现多个同标题窗口，为避免误操作已停止绑定"
-                    )
-            # 只有“启动进程已退出且没有出现任何同类新窗口”才提前放弃；
-            # 窗口标题尚未更新（如记事本初始 “Untitled”）不能作为放弃理由。
-            if self._process.poll() is not None and not new_windows:
-                break
-            time.sleep(0.5)
+                if len(same_pid) > 1:
+                    raise RuntimeError("启动进程名下出现多个同类新窗口，为避免误操作已停止绑定")
+                # UWP/单实例应用（如 Win11 记事本）常把新文档开进**已存在窗口**的标签页，
+                # hwnd 不变、只有标题改成新文档名，因此不能用"新窗口"作为判据。
+                # 判据改为：标题等于本次唯一文件名（uuid 命名，不可能与用户文档撞名）
+                # + 窗口进程 exe 与启动目标同名 + 唯一候选，且必须调用方显式 allow_reuse。
+                if a.meta.get("allow_reuse", False) and candidates:
+                    exe_hits = [c for c in candidates
+                                if _exe_name(c.ProcessId) == exe_name
+                                and c.NativeWindowHandle not in before]
+                    if os.environ.get("UCU_DEBUG_BIND"):
+                        print(f"[bind] candidates={[(c.ProcessId, c.Name) for c in candidates]} "
+                              f"exe_hits={[c.ProcessId for c in exe_hits]} exe={exe_name!r}", flush=True)
+                    if len(exe_hits) == 1:
+                        chosen = exe_hits[0]
+                        binding = "confirmed-exe-title"
+                        break
+                    if len(exe_hits) > 1:
+                        raise RuntimeError(
+                            "同一 exe 名下出现多个同标题窗口，为避免误操作已停止绑定"
+                        )
+                # 只有"启动进程已退出且没有出现任何同类新窗口"才提前放弃；
+                # 窗口标题尚未更新（如记事本初始 "Untitled"）不能作为放弃理由。
+                # 但 allow_reuse 复用已有窗口时，单实例应用常"二次启动即退出且无新 hwnd"，
+                # 此时不能据此放弃，应等满 deadline 让标题匹配有机会命中。
+                if (self._process.poll() is not None and not new_windows
+                        and not a.meta.get("allow_reuse", False)):
+                    break
+                time.sleep(0.5)
+        except BaseException:
+            # 绑定失败/被中断时，不能留下刚 Popen 出来的孤儿进程
+            self._terminate_process()
+            raise
         if chosen is None:
             observed = [
                 {"pid": c.ProcessId, "hwnd": c.NativeWindowHandle,
@@ -164,6 +212,7 @@ class DesktopDriver:
                  "new": c.NativeWindowHandle not in before}
                 for c in self._top_windows(class_name)
             ]
+            self._terminate_process()
             raise RuntimeError(
                 f"未确认新启动的窗口 class={class_name}, popen_pid={self._process.pid}, "
                 f"launched_pids={sorted(launched_pids)}, baseline_pids={sorted(baseline_pids)}, "
@@ -172,7 +221,7 @@ class DesktopDriver:
                 "需评估后显式设置 meta.allow_reuse=true（仍要求新窗口且 exe 同名唯一）"
             )
         self.window = auto.WindowControl(element=chosen.Element)
-        # 只有进程身份可证明归属时才算“本驱动的窗口”；复用绑定不算，避免误关用户窗口。
+        # 只有进程身份可证明归属时才算"本驱动的窗口"；复用绑定不算，避免误关用户窗口。
         self._owns_window = binding in ("pid", "pid-child")
         return Observation(kind="text", text=self.window.Name,
                            meta={"exe": a.target, "pid": chosen.ProcessId, "binding": binding,
@@ -187,7 +236,15 @@ class DesktopDriver:
     def _by_target(self, target: str):
         if target.startswith("@e"):
             return self._resolve_ref(target)
-        return self.window.Control(searchDepth=15, Name=target)
+        if self.window is None:
+            raise RuntimeError("尚无桌面窗口，请先 navigate 启动应用")
+        ctrl = self.window.Control(searchDepth=15, Name=target)
+        if not ctrl.Exists(2):
+            raise RuntimeError(f"未找到目标控件: {target}")
+        # 通用 Control() 返回的是基类，没有 GetValuePattern/GetInvokePattern 等
+        # 类型化 getter（实测基类 Control 上都不存在），按名称 click/fill/read 会
+        # 必然 AttributeError。这里转成真实控件类型（EditControl/ButtonControl/...）。
+        return auto.Control.CreateControlFromElement(ctrl.Element)
 
     def _doc(self, target: str | None = None):
         if target:
@@ -195,6 +252,8 @@ class DesktopDriver:
             if not doc.Exists(2):
                 raise RuntimeError(f"未找到目标控件: {target}")
             return doc
+        if self.window is None:
+            raise RuntimeError("尚无桌面窗口，请先 navigate 启动应用")
         doc = self.window.DocumentControl(searchDepth=15)
         if not doc.Exists(3):
             doc = self.window.EditControl(searchDepth=15)
@@ -212,12 +271,16 @@ class DesktopDriver:
 
     def _read(self, a: Action) -> Observation:
         doc = self._doc(a.target)
+        # 只有 Edit/Document 等控件类型才有 GetValuePattern 方法；Button/MenuItem 等
+        # 类型上根本没有该方法（AttributeError），同样按"无 ValuePattern"回退。
         try:
-            val = doc.GetValuePattern().Value
-            return Observation(kind="text", text=val)
-        except Exception:
-            # 非编辑控件（如按钮）只能通过无障碍名称回退，并显式标记 fallback
+            pattern = doc.GetValuePattern()
+        except AttributeError:
+            pattern = None
+        if pattern is None:
+            # 非编辑控件（如按钮）无 ValuePattern，只能通过无障碍名称回退并显式标记
             return Observation(kind="text", text=doc.Name, meta={"fallback": True})
+        return Observation(kind="text", text=pattern.Value)
 
     def _click(self, a: Action) -> Observation:
         if not a.target:
@@ -262,9 +325,4 @@ class DesktopDriver:
     def close(self):
         # 只关闭本驱动自己启动并持有的窗口。复用绑定（confirmed-exe-title）的窗口
         # 可能是用户已有窗口，往往还含其他标签页，关闭会连带丢掉用户内容，故不关闭。
-        if self.window is not None and self._owns_window:
-            try:
-                self.window.GetWindowPattern().Close()
-            except Exception:
-                pass
-        self._refs = {}
+        self._cleanup_owned()

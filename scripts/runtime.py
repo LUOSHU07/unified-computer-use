@@ -20,11 +20,21 @@ _MUTATING_BROWSER = {"navigate", "click", "fill", "press"}
 class UnifiedRuntime:
     def __init__(self, work_dir: str, headless: bool = True, cdp_url: str | None = None):
         self.work_dir = work_dir
-        self.browser = BrowserDriver(tmp_dir=f"{work_dir}/tmp", headless=headless, cdp_url=cdp_url)
+        # 浏览器惰性创建：纯桌面动作（meta.driver=desktop）不启动浏览器，
+        # 也避免没有 Edge/Chrome 的机器上仅因桌面任务就失败。
+        self._browser = None
+        self._browser_kwargs = {"tmp_dir": f"{work_dir}/tmp",
+                                "headless": headless, "cdp_url": cdp_url}
         self.desktop = DesktopDriver()
         self.control = ControlChannel(work_dir)
         self.human = HumanInTheLoop(work_dir, control=self.control)
         self._bsk = None
+
+    @property
+    def browser(self) -> BrowserDriver:
+        if self._browser is None:
+            self._browser = BrowserDriver(**self._browser_kwargs)
+        return self._browser
 
     def _bsk_driver(self):
         if self._bsk is None:
@@ -55,7 +65,8 @@ class UnifiedRuntime:
         return self.browser.execute(a)
 
     def close(self):
-        self.browser.close()
+        if self._browser is not None:
+            self._browser.close()
         self.desktop.close()
         if self._bsk is not None:
             self._bsk.close()

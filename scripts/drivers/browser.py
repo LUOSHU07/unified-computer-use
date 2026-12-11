@@ -10,6 +10,7 @@ import re
 
 from playwright.sync_api import sync_playwright
 
+from drivers.guard import assert_safe
 from protocol import Action, Observation, Ref
 
 _SELECTOR = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="checkbox"]'
@@ -21,7 +22,10 @@ _STRUCTURED_STATS_JS = """(selector) => {
         const r = e.getBoundingClientRect();
         return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
     });
-    const canvases = Array.from(document.querySelectorAll('canvas'));
+    const canvases = Array.from(document.querySelectorAll('canvas')).filter(c => {
+        const cs = getComputedStyle(c);
+        return cs.display !== 'none' && cs.visibility !== 'hidden';
+    });
     let canvasArea = 0;
     for (const c of canvases) {
         const r = c.getBoundingClientRect();
@@ -105,14 +109,22 @@ class BrowserDriver:
         self._aria_refs = []
         # 快照缓存：{signature, version, aria_refs}，供 meta.cache=true 时省 token。
         self._snapshot_cache = None
-        if cdp_url:
-            # 接管已运行的浏览器：连接其 DevTools 端口，不新开进程
-            self._browser = self._pw.chromium.connect_over_cdp(cdp_url)
-            pages = self._browser.contexts[0].pages if self._browser.contexts else []
-            self._page = pages[0] if pages else self._browser.new_page()
-        else:
-            self._browser = self._pw.chromium.launch(executable_path=find_browser(), headless=headless)
-            self._page = self._browser.new_page()
+        try:
+            if cdp_url:
+                # 接管已运行的浏览器：连接其 DevTools 端口，不新开进程
+                self._browser = self._pw.chromium.connect_over_cdp(cdp_url)
+                pages = self._browser.contexts[0].pages if self._browser.contexts else []
+                self._page = pages[0] if pages else self._browser.new_page()
+            else:
+                self._browser = self._pw.chromium.launch(executable_path=find_browser(), headless=headless)
+                self._page = self._browser.new_page()
+        except Exception:
+            # 启动/连接失败时 stop 掉已启动的 Playwright driver，避免 node 子进程泄漏
+            try:
+                self._pw.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
 
     # ---- 动作分发 ----
     def execute(self, a: Action) -> Observation:
@@ -142,30 +154,52 @@ class BrowserDriver:
         self._snapshot_cache = None
 
     def _navigate(self, a: Action) -> Observation:
+        assert_safe(a.target)  # 导航前过护栏：广告/引流域命中即拒绝（与 bsk 一致）
         self._page.goto(a.target, timeout=30000)
         self._clear_refs()  # 新页面中的 @eN 必须重新 snapshot，不能按序号复用
         self._snapshot_cache = None  # 页面更换后旧快照签名不再有意义
         return Observation(kind="text", text=self._page.title(), meta={"url": self._page.url})
 
+    def _ensure_attached(self, loc, target: str) -> None:
+        """@eN 引用解析后快速检查节点是否仍在 DOM。
+
+        Playwright 的 locator 惰性解析，detach 后 click/fill 会一直等到 30s 超时。
+        count() 不等待、立即返回当前匹配数，detach 时为 0，可快速失败提示重新 snapshot。
+        """
+        try:
+            if loc.count() == 0:
+                raise ValueError(f"引用 {target} 已失效（元素已从页面移除），请重新 snapshot")
+        except ValueError:
+            raise
+        except Exception:  # noqa: BLE001
+            pass  # count 本身失败（如页面导航中）时交给 click/fill 的正常等待逻辑
+
     def _click(self, a: Action) -> Observation:
-        self._resolve(a.target).click()
+        loc = self._resolve(a.target)
+        self._ensure_attached(loc, a.target)
+        loc.click()
         return Observation(kind="text", text=f"clicked {a.target}")
 
     def _fill(self, a: Action) -> Observation:
-        self._resolve(a.target).fill(a.value)
+        loc = self._resolve(a.target)
+        self._ensure_attached(loc, a.target)
+        loc.fill(a.value or "")
         return Observation(kind="text", text=f"filled {a.target}")
 
     def _read(self, a: Action) -> Observation:
         if not a.target:
             return Observation(kind="text", text=self._page.title())
         el = self._resolve(a.target)
-        try:
-            text = el.inner_text()
-        except Exception:
-            # 元素 detach、执行上下文销毁等错误必须继续可见，不能伪报空字符串。
-            text = el.input_value()
+        text = el.inner_text()  # detach 等错误照旧向外传播，不伪报空字符串
         if not text:
-            text = el.input_value()
+            # 图标按钮、纯图片链接等无文本元素：仅对 input/textarea/select 回退读值，
+            # 避免对任意非输入元素调用 input_value() 抛异常。
+            try:
+                tag = el.evaluate("e => (e.tagName || '').toLowerCase()")
+                if tag in ("input", "textarea", "select"):
+                    text = el.input_value()
+            except Exception:  # noqa: BLE001
+                pass
         return Observation(kind="text", text=text)
 
     def _press(self, a: Action) -> Observation:
@@ -199,7 +233,10 @@ class BrowserDriver:
     def _snapshot(self, a: Action) -> Observation:
         # 一次 aria_snapshot 拿整棵无障碍树，替代旧实现逐个建 ElementHandle 的多次往返。
         snap = self._page.aria_snapshot(mode="ai")
-        limit = int(a.meta.get("max_elements", 40))
+        try:
+            limit = int(a.meta.get("max_elements", 40))
+        except (TypeError, ValueError):
+            limit = 40  # max_elements 为 null 或非数字时回退默认，不因参数崩溃
         parsed = [t for t in self._parse_aria(snap) if t[1] in _ACTIONABLE_ROLES][:limit]
         signature = tuple((role, name) for _, role, name in parsed)
 
@@ -285,7 +322,10 @@ class BrowserDriver:
         if not target:
             raise ValueError("该动作需要 target")
         if target.startswith("@e"):
-            idx = int(target[2:]) - 1
+            try:
+                idx = int(target[2:]) - 1
+            except ValueError:
+                raise ValueError(f"非法引用 {target}：@e 后必须是数字，请重新 snapshot") from None
             if idx < 0 or idx >= len(self._aria_refs):
                 raise ValueError(f"引用 {target} 已失效或不存在，请重新 snapshot")
             resolve = getattr(self._page, "get_by_ref", None)

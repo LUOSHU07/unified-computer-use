@@ -66,6 +66,8 @@ def action_to_dict(a: Action) -> dict[str, Any]:
 
 
 def action_from_dict(d: dict[str, Any]) -> Action:
+    if not isinstance(d, dict):
+        raise ValueError(f"动作必须是 JSON 对象，收到 {type(d).__name__}")
     if d.get("type") not in ACTION_TYPES:
         raise ValueError(f"unknown action type: {d.get('type')}")
     return Action(
@@ -82,6 +84,8 @@ def observation_to_dict(o: Observation) -> dict[str, Any]:
 
 
 def observation_from_dict(d: dict[str, Any]) -> Observation:
+    if not isinstance(d, dict):
+        raise ValueError(f"观察必须是 JSON 对象，收到 {type(d).__name__}")
     refs = [Ref(**r) for r in d.get("refs", [])]
     return Observation(
         kind=d["kind"],

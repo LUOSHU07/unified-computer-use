@@ -17,10 +17,19 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# 输出统一 UTF-8：管道/重定向下 Windows 默认 GBK 会让 emoji 崩溃、中文乱码，
+# 破坏"stdout 只输出 JSON"的契约（与 verify.py 一致）。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 
 VERSION = "0.1.0"
 DEFAULT_PORT = 52810
@@ -55,10 +64,12 @@ def _cmd_run(args) -> int:
     from runtime import UnifiedRuntime
     try:
         d = _load_action(args)
-        if args.driver == "desktop":
-            d.setdefault("meta", {})["driver"] = "desktop"
-        elif args.driver == "browser":
-            d.setdefault("meta", {})["driver"] = "browser"
+        if args.driver in ("desktop", "browser"):
+            m = d.get("meta")
+            if not isinstance(m, dict):
+                m = {}
+                d["meta"] = m
+            m["driver"] = args.driver
         a = action_from_dict(d)
         rt = UnifiedRuntime(work_dir=args.workdir, headless=not args.headed, cdp_url=args.cdp_url)
         try:
@@ -92,16 +103,23 @@ def _cmd_call(args) -> int:
 
 def _cmd_answer(args) -> int:
     """给人工裁决门写响应文件。独立于 daemon，避免 daemon 阻塞时无法受理。"""
-    resp_dir = os.path.join(args.workdir, "hre")
-    os.makedirs(resp_dir, exist_ok=True)
-    path = os.path.join(resp_dir, f"res_{args.id}.json")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"id": args.id, "decision": args.decision, "text": args.text or ""},
-                  f, ensure_ascii=False)
-    os.replace(tmp, path)  # 原子落盘，避免门轮询读到半写文件
-    print(json.dumps({"ok": True, "id": args.id, "decision": args.decision}, ensure_ascii=False))
-    return 0
+    try:
+        # 请求 id 由 uuid4().hex[:12] 生成（纯十六进制），任何分隔符/路径片段都非法，
+        # 防止把调用方控制的 --id 拼进路径造成目录穿越写文件。
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", args.id):
+            raise ValueError(f"非法请求 id: {args.id!r}（只允许字母数字、下划线、连字符）")
+        resp_dir = os.path.join(args.workdir, "hre")
+        os.makedirs(resp_dir, exist_ok=True)
+        path = os.path.join(resp_dir, f"res_{args.id}.json")
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"id": args.id, "decision": args.decision, "text": args.text or ""},
+                      f, ensure_ascii=False)
+        os.replace(tmp, path)  # 原子落盘，避免门轮询读到半写文件
+        print(json.dumps({"ok": True, "id": args.id, "decision": args.decision}, ensure_ascii=False))
+        return 0
+    except Exception as e:
+        return _emit_err(e)
 
 
 def _cmd_handoff(args) -> int:

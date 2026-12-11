@@ -62,7 +62,7 @@ r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "ucu.py"), "run",
                     "--workdir", work,
                     "--json", '{"type":"evaluate","value":"1+1"}'],
                    capture_output=True, text=True, encoding="utf-8")
-out = json.loads(r.stdout)
+out = json.loads(r.stdout or "{}")  # ucu 崩溃写出空 stdout 时给明确 FAIL 而非 JSONDecodeError
 if r.returncode != 0 or not out.get("ok"):
     fail(f"ucu run 失败: {r.stdout}{r.stderr}")
 print("CLI run: OK ->", out["observation"]["text"])

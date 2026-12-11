@@ -18,6 +18,15 @@ import uuid
 from protocol import Action, Observation
 
 
+def _timeout_seconds(a: Action, default: float = 300.0) -> float:
+    """meta.timeout 为 null/非数字时回退默认值，不让 float() 崩溃。"""
+    raw = a.meta.get("timeout", default)
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return default
+
+
 class HumanInTheLoop:
     def __init__(self, work_dir: str, control=None):
         self.work_dir = work_dir
@@ -60,7 +69,7 @@ class HumanInTheLoop:
         return None
 
     def _block(self, id: str, a: Action, allowed: tuple[str, ...], deny_msg: str) -> dict:
-        timeout = float(a.meta.get("timeout", 300))
+        timeout = _timeout_seconds(a)
         choices = "|".join(allowed) + "|deny"
         # 阻塞前先把"怎么应答"写到 stderr，保证 run/session/daemon 三种模式下人都能看到。
         print(f"[ucu] 人工裁决待处理: type={a.type} id={id} "
@@ -81,7 +90,7 @@ class HumanInTheLoop:
             time.sleep(0.05)
         raise TimeoutError(
             f"人工未在 {timeout:.1f}s 内响应，请求 id={id}；"
-            f"请用 `ucu answer --id {id} --decision <approve|deny|done>` 或写 {self._res_path(id)}"
+            f"请用 `ucu answer --id {id} --decision <{choices}>` 或写 {self._res_path(id)}"
         )
 
     # ---- 三原语 ----
@@ -104,7 +113,7 @@ class HumanInTheLoop:
         if self.control is None:
             raise RuntimeError("cooperate 需要控制权通道（ControlChannel）")
         self.control.handoff("human", note=a.value or a.target or "")
-        timeout = float(a.meta.get("timeout", 300))
+        timeout = _timeout_seconds(a)
         _, note = self.control.wait_agent(timeout=timeout)
         return Observation(kind="cooperate", text=note or a.value or "",
                            meta={"decision": "done"})
