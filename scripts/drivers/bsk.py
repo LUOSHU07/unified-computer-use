@@ -615,6 +615,17 @@ class BskDriver:
             self._fast_shot_error = self._fast_shot.last_error
         except Exception as e:  # noqa: BLE001
             self._fast_shot_error = str(e)
+        # _page_url 只在 navigate 更新；click/fill/press 触发的跳转会让它过期，
+        # 使 CDP 按旧 URL 匹配失败。连接仍在时刷新活跃标签页 URL 重试一次。
+        if self._fast_shot.connected:
+            try:
+                fresh = self._active_tab_url()
+                if fresh and fresh != self._page_url:
+                    self._page_url = fresh
+                    if self._fast_shot.capture(fresh, path):
+                        return True
+            except Exception:  # noqa: BLE001
+                pass
         # 只有「从未成功连接过」才停用：反复试只会反复超时。
         # 找不到标签页、截图超时等业务失败时连接仍在；曾连上后断开则下次重连。
         # 常驻 daemon 下尤其不能因为一次页面没匹配就永久关掉快通道。
@@ -622,6 +633,17 @@ class BskDriver:
         if not fs.connected and not fs.ever_connected:
             self._fast_shot_disabled = True
         return False
+
+    def _active_tab_url(self) -> str | None:
+        """从 bsk 获取当前会话活跃标签页的 URL，用于刷新过期的 _page_url。"""
+        try:
+            tabs = self.list_tabs()
+        except Exception:  # noqa: BLE001
+            return None
+        active = next((t for t in tabs if t.get("active")), None)
+        if active is None and tabs:
+            active = tabs[0]
+        return (active or {}).get("url")
 
     def _evaluate(self, a: Action) -> Observation:
         out = self._run(["evaluate", *self._session_args(), a.value, "--unverified"])

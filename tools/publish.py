@@ -65,7 +65,9 @@ def load_rules() -> list[tuple[str, str]]:
 
 
 def excluded(rel: Path) -> bool:
-    if any(part in EXCLUDE_DIRS for part in rel.parts):
+    # 精确目录名 + 所有 .ucu- 前缀目录（各测试脚本的 workdir、fast_shot 的
+    # Playwright 临时目录）。这些是运行产物，一旦含文件就会被误收集进发布仓库。
+    if any(part in EXCLUDE_DIRS or part.startswith(".ucu") for part in rel.parts):
         return True
     return any(p.search(rel.name) for p in EXCLUDE_FILE_PATTERNS)
 

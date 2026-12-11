@@ -117,3 +117,61 @@ def test_close_releases_pool():
     assert f._pool is None
     assert f._browser is None
     assert f._pw is None
+
+
+class _RetryFastShot:
+    """第一次 capture 失败、第二次成功，用于验证 _page_url 过期后的刷新重试。"""
+
+    def __init__(self):
+        self._browser = object()
+        self._ever_connected = True
+        self.last_error = "未找到 URL 匹配的标签页"
+        self.calls: list = []
+
+    @property
+    def connected(self):
+        return True
+
+    @property
+    def ever_connected(self):
+        return True
+
+    def capture(self, url, path):
+        self.calls.append(url)
+        return len(self.calls) >= 2  # 第二次才成功
+
+
+def test_try_fast_shot_refreshes_stale_page_url():
+    d = BskDriver.__new__(BskDriver)
+    d._fast_shot = _RetryFastShot()
+    d._fast_shot_disabled = False
+    d._fast_shot_error = None
+    d._page_url = "https://old.example/"
+    d._active_tab_url = lambda: "https://new.example/"  # type: ignore[attr-defined]
+
+    assert d._try_fast_shot("x.png") is True
+    assert d._page_url == "https://new.example/"
+    assert d._fast_shot.calls == ["https://old.example/", "https://new.example/"]
+
+
+def test_active_tab_url_prefers_active_tab():
+    d = BskDriver.__new__(BskDriver)
+    d.list_tabs = lambda: [  # type: ignore[attr-defined]
+        {"tab_id": 1, "url": "https://a/", "active": False},
+        {"tab_id": 2, "url": "https://b/", "active": True},
+    ]
+    assert d._active_tab_url() == "https://b/"
+
+
+def test_active_tab_url_falls_back_to_first():
+    d = BskDriver.__new__(BskDriver)
+    d.list_tabs = lambda: [  # type: ignore[attr-defined]
+        {"tab_id": 1, "url": "https://a/", "active": False},
+    ]
+    assert d._active_tab_url() == "https://a/"
+
+
+def test_active_tab_url_empty_tabs():
+    d = BskDriver.__new__(BskDriver)
+    d.list_tabs = lambda: []  # type: ignore[attr-defined]
+    assert d._active_tab_url() is None
