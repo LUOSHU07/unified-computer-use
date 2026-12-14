@@ -111,11 +111,13 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 
 1. **随时接管 / 交还（控制权通道）**：人工在**任意时刻**、无需 agent 询问即可抢过控制：
    ```bash
+   python scripts/control_panel.py --workdir <同一目录> --ontop   # 图形化：窗口点一下切换（推荐）
+   # 或命令行兜底（同一通道，写同一 control.json）：
    python scripts/ucu.py handoff --workdir <同一目录> --to human        # 接管
    # ... 人工直接在可见浏览器里点击/输入 ...
    python scripts/ucu.py handoff --workdir <同一目录> --to agent --note "已登录完成"   # 交还
    ```
-   agent 的变更型动作（navigate/click/fill/press）在人工接管期间**自动阻塞**，交还后恢复并失效旧快照（迫使重新 snapshot）；只读动作（snapshot/read/screenshot/evaluate）不受影响。控制权存 `<workdir>/control.json`。
+   控制面板（`scripts/control_panel.py` / 双击 `scripts/control_panel.bat`）显示「谁在控制」并提供「我来接管 / 交还 Agent」按钮，点一下即写 `control.json`，无需输命令。agent 的变更型动作（navigate/click/fill/press）在人工接管期间**自动阻塞**，交还后恢复并失效旧快照（迫使重新 snapshot）；只读动作（snapshot/read/screenshot/evaluate）不受影响。控制权存 `<workdir>/control.json`。
 
 2. **问答式人工门（文件通道）**：agent 发 `borrow_confirm` / `request_help` 时阻塞，stderr 打印 `人工裁决待处理` 与请求 id，人工在另一终端应答：
    ```bash
@@ -136,7 +138,7 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 
 - 桌面驱动只支持 Windows UIA 暴露的控件与 Control Pattern；不保证适配自绘界面、远程图像、Citrix 等场景，macOS/Linux 需另接后端。
 - 浏览器 `observe` 已实现为**结构化优先 + 视觉兜底**：结构化足够返回 `@eN` 引用，结构化不足（canvas 主导、无交互元素、或 `meta.force_vision=true`）才截图，由调用方做视觉分析。桌面 `press/screenshot/evaluate/observe` 尚未实现，预留动作会明确报错。
-- 人工协作分两通道：**问答门**（`borrow_confirm`/`request_help` 落盘 `<workdir>/hre/req_<id>.json`、`ucu answer` 应答）与**控制权通道**（`ucu handoff --to human|agent` 随时接管/交还，`cooperate` 让出并等交还）。两者均默认 fail-closed，`meta.timeout`（秒，默认 300）控制等待上限。尚无图形化授权 UI，人工通过 CLI/文件应答。
+- 人工协作分两通道：**问答门**（`borrow_confirm`/`request_help` 落盘 `<workdir>/hre/req_<id>.json`、`ucu answer` 应答）与**控制权通道**（`ucu handoff --to human|agent` 或控制面板点一下随时接管/交还，`cooperate` 让出并等交还）。两者均默认 fail-closed，`meta.timeout`（秒，默认 300）控制等待上限。控制权通道已有图形化（`control_panel.py`）；问答门仍走 CLI/文件应答。
 - **bsk 窗口复用**：`UUC_BSK_KEEP_SESSION=1`（默认）下，一个 scope 的 Agent Window **只建一次、跨调用复用**，不会每次操作都新开窗口。想每次独立窗口设 `=0`。借用是「移入式」——`tab borrow` 把用户标签移入 Agent Window、`tab return` 归还；**原地借用（不新建窗口、在用户窗口直接操作）bsk 0.6.0 尚不支持**（动作命令报 `permission_denied: Actions require an owned task tab`），需求见 `references/in-place-borrow-request.md`。
 - daemon 需在**能 breakaway 的持久宿主**里运行；受限沙箱只能 in-process。daemon 绑定 127.0.0.1 但无认证，只在可信本机启动。
 - 浏览器快照基于无障碍树（`aria_snapshot(mode='ai')`），最多 40 个可动作角色，`@eN` 经 `get_by_ref` 惰性重解析、不持有 ElementHandle；每次返回 `meta.version`（可动作树签名），`meta.cache=true` 时若树未变只回 `meta.unchanged=true` 版本标记、不重发整树（省 token），调用方复用上次 `@eN`。桌面递归快照最多 50 个、深度≤15。无标签控件 / canvas 等树为空处需 `observe` 视觉兜底。
