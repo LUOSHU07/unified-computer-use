@@ -212,9 +212,10 @@ class DesktopDriver:
                  "new": c.NativeWindowHandle not in before}
                 for c in self._top_windows(class_name)
             ]
+            popen_pid = self._process.pid if self._process is not None else None
             self._terminate_process()
             raise RuntimeError(
-                f"未确认新启动的窗口 class={class_name}, popen_pid={self._process.pid}, "
+                f"未确认新启动的窗口 class={class_name}, popen_pid={popen_pid}, "
                 f"launched_pids={sorted(launched_pids)}, baseline_pids={sorted(baseline_pids)}, "
                 f"expected_name={expected_name!r}, observed={observed}；"
                 "Windows 11 打包应用由系统代理进程持有窗口时，进程身份不可用，"
