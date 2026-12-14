@@ -44,6 +44,7 @@ JSON 字段：`type`（必填）、`target`、`value`、`artifact`、`meta`。
 | `BskError` | 其他失败，带 `effect_state` | `none` 表示未发出输入，可重观察后再决策；`unknown` 必须核对 |
 
 `navigate` 只接受 `http://` / `https://` / `file://`；其他 scheme 提前 `ValueError`，避免把 WAL 弄成 UNKNOWN 而冻结后续动作。
+实测：bsk 后端（`meta.driver="bsk"`）额外拒绝 `file://`（报 `Navigating to local URL is blocked`），本地页面测试须走 `http://127.0.0.1:<port>` 服务（见 `benchmarks/bench_stress.py` 的 `serve()`）；Playwright 后端无此限制。
 `recover(confirm=False)` 只报告未决项，不结案——UNKNOWN 意味着动作可能已经发生。
 
 ### `@eN` 定位（省 token 核心）
