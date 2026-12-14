@@ -95,12 +95,21 @@ class DesktopDriver:
     @staticmethod
     def _top_windows(class_name: str):
         windows = []
-        for ctrl in auto.GetRootControl().GetChildren():
+        try:
+            children = auto.GetRootControl().GetChildren()
+        except Exception as e:  # noqa: BLE001
+            # UIA 树瞬时不可用（应用启动初期 COM 未就绪），返回空让调用方重试。
+            if os.environ.get("UCU_DEBUG_BIND"):
+                print(f"[top_windows] GetChildren 异常 {type(e).__name__}: {e}", flush=True)
+            return windows
+        for ctrl in children:
             try:
                 if ctrl.ClassName == class_name:
                     windows.append(ctrl)
             except Exception:
                 continue
+        if os.environ.get("UCU_DEBUG_BIND"):
+            print(f"[top_windows] class={class_name!r} -> {len(windows)} 个窗口", flush=True)
         return windows
 
     def _terminate_process(self) -> None:
