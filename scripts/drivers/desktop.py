@@ -13,9 +13,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import time
-
-import uiautomation as auto
 
 from protocol import Action, Observation, Ref
 
@@ -23,6 +22,23 @@ try:  # psutil 用于可靠的进程名/父子关系查询，打包应用的 UIA
     import psutil
 except ImportError:  # pragma: no cover
     psutil = None
+
+
+def _auto():
+    """延迟导入 uiautomation：非 Windows 平台 import 本模块时不应失败。
+
+    仅 Windows 的桌面动作会真正用到它；`ucu doctor` 在 macOS/Linux 上
+    导入 runtime 时也经过这里，所以把导入推迟到调用点。
+    """
+    if sys.platform != "win32":
+        raise RuntimeError(
+            f"桌面驱动（Windows UI Automation）仅支持 Windows，当前平台为 {sys.platform}"
+        )
+    try:
+        import uiautomation as auto
+    except ImportError as e:
+        raise RuntimeError(f"缺少 uiautomation 依赖，请先 pip install uiautomation：{e}") from e
+    return auto
 
 _INTERACTIVE_TYPES = {
     "ButtonControl", "MenuItemControl", "TabItemControl", "EditControl",
@@ -47,7 +63,7 @@ def _exe_name(pid: int) -> str:
         except Exception:  # noqa: BLE001
             return ""
     try:
-        for p in auto.GetProcesses(detailedInfo=False):
+        for p in _auto().GetProcesses(detailedInfo=False):
             if p.pid == pid:
                 return (p.exeName or "").casefold()
     except Exception:  # noqa: BLE001
@@ -96,7 +112,7 @@ class DesktopDriver:
     def _top_windows(class_name: str):
         windows = []
         try:
-            children = auto.GetRootControl().GetChildren()
+            children = _auto().GetRootControl().GetChildren()
         except Exception as e:  # noqa: BLE001
             # UIA 树瞬时不可用（应用启动初期 COM 未就绪），返回空让调用方重试。
             if os.environ.get("UCU_DEBUG_BIND"):
@@ -230,7 +246,7 @@ class DesktopDriver:
                 "Windows 11 打包应用由系统代理进程持有窗口时，进程身份不可用，"
                 "需评估后显式设置 meta.allow_reuse=true（仍要求新窗口且 exe 同名唯一）"
             )
-        self.window = auto.WindowControl(element=chosen.Element)
+        self.window = _auto().WindowControl(element=chosen.Element)
         # 只有进程身份可证明归属时才算"本驱动的窗口"；复用绑定不算，避免误关用户窗口。
         self._owns_window = binding in ("pid", "pid-child")
         return Observation(kind="text", text=self.window.Name,
@@ -254,7 +270,7 @@ class DesktopDriver:
         # 通用 Control() 返回的是基类，没有 GetValuePattern/GetInvokePattern 等
         # 类型化 getter（实测基类 Control 上都不存在），按名称 click/fill/read 会
         # 必然 AttributeError。这里转成真实控件类型（EditControl/ButtonControl/...）。
-        return auto.Control.CreateControlFromElement(ctrl.Element)
+        return _auto().Control.CreateControlFromElement(ctrl.Element)
 
     def _doc(self, target: str | None = None):
         if target:
@@ -312,7 +328,7 @@ class DesktopDriver:
             raise RuntimeError("尚无桌面窗口，请先 navigate 启动应用")
         refs = []
         self._refs = {}
-        for ctrl, depth in auto.WalkControl(self.window, includeTop=False, maxDepth=15):
+        for ctrl, depth in _auto().WalkControl(self.window, includeTop=False, maxDepth=15):
             ct = ctrl.ControlTypeName
             if ct not in _INTERACTIVE_TYPES:
                 continue

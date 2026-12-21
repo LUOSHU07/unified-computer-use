@@ -31,7 +31,7 @@
 |---|---|---|
 | 浏览器 | `navigate/click/fill/read/press/snapshot/observe/evaluate/screenshot` | 快照基于无障碍树 `aria_snapshot`，最多 40 个可动作角色；canvas/无标签控件靠 `observe` 视觉兜底；Shadow DOM/跨域 iframe 未验证 |
 | Windows 桌面 | `navigate(启动并绑定新窗口)/click/fill/read/snapshot` | `press/screenshot/evaluate/observe` 未实现；仅 UIA 可用控件，未完成通用应用适配矩阵 |
-| 人机协作 | 三种协议原语；**问答门**（`request_help`/`borrow_confirm` 文件 req/res + `ucu answer`）与**控制权通道**（`ucu handoff --to human|agent` 随时接管/交还、`cooperate` 让出）；agent 变更动作接管期间自动阻塞 | 没有图形化授权 UI；`borrow_confirm` 不会自动拦截 `--cdp` 或其他路径 |
+| 人机协作 | 三种协议原语；**问答门**（`request_help`/`borrow_confirm` 文件 req/res + `ucu answer`）与**控制权通道**（`ucu handoff --to human|agent` 随时接管/交还、`cooperate` 让出）；agent 变更动作接管期间自动阻塞；bsk 借用由运行时强制 `borrow_confirm` | 没有图形化授权 UI；`--cdp` 接管路径不走 `borrow_confirm` |
 | 接入方式 | 单次 `run`、常驻 `serve/call`、CDP 接管、JSON stdout | daemon 无认证；不可在不受信本机暴露；暂无原生 MCP 适配 |
 
 ## 4. 可保留的差异与继续投入方向
@@ -40,7 +40,7 @@
 2. **结构化与视觉可互补**：优先复用 DOM/UIA 的确定性；无控件覆盖时再考虑截图/视觉，不必用视觉替代所有操作。
 3. **浏览器不再比谁功能多**：应借鉴 Playwright/agent-browser 的会话、诊断与 ref 失效纪律，必要时把底层委托给成熟驱动。
 4. **桌面优化应以真实应用矩阵验收**：Notepad 只能证明一条可行路径，不能推出 Office、专业科研软件、终端、自绘界面均已适配。
-5. **安全能力须可执行而非只写规则**：后续应把 CDP/敏感动作的显式授权接入运行时，并增加调用方隔离和审计，而不是只提供一个独立的 `borrow_confirm` 动作。
+5. **安全能力须可执行而非只写规则**：bsk 借用已由运行时强制 `borrow_confirm` 拦截；CDP 接管与敏感动作的显式授权仍待接入运行时，并应增加调用方隔离和审计。
 
 ## 5. 性能证据的正确用法
 

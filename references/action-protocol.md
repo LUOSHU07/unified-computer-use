@@ -18,7 +18,7 @@ JSON 字段：`type`（必填）、`target`、`value`、`artifact`、`meta`。
 | `observe` | — | — | 结构化优先观察：结构化足够返回 `kind=snapshot` + `@eN`；结构化不足（canvas 主导 / 无交互元素 / `meta.force_vision=true`）截图兜底返回 `kind=screenshot`，`meta.observation_source`/`decision_reason` 标注原因 | （预留，未实现） |
 | `evaluate` | — | JS | 执行 JS 返回结果 | （预留，未实现） |
 | `request_help` | — | 提示语 | 落盘请求并阻塞等待人工应答；`approve` 返回人工说明（kind=help），`deny` 抛 PermissionError | 同左 |
-| `borrow_confirm` | 目标 | — | 借用标签页前阻塞确认门；`approve` 放行，`deny`/超时 fail-closed | 借用窗口前确认门 |
+| `borrow_confirm` | 目标 | — | 借用标签页前阻塞确认门；`approve` 放行，`deny`/超时 fail-closed。运行时在 `attach_bsk_page` 借用前强制调用，未通过则降级自有窗口 | 借用窗口前确认门 |
 | `cooperate` | — | 上下文 | 主动让出控制权给人工（等效 `ucu handoff --to human`），阻塞至人工 `handoff --to agent`，返回其 note（kind=cooperate） | 同左 |
 
 人工协作两通道：
@@ -27,6 +27,8 @@ JSON 字段：`type`（必填）、`target`、`value`、`artifact`、`meta`。
 - **控制权通道**：`ucu handoff --to human|agent` 随时接管/交还（状态存 `<workdir>/control.json`）；agent 的变更型动作（navigate/click/fill/press）在人工接管时自动阻塞，交还后失效旧快照，只读动作不受影响。
 
 两者等待上限均 `meta.timeout`（秒，默认 300），超时/拒绝一律 fail-closed。
+
+运行时强制拦截：`attach_bsk_page` 借用用户标签前必须先经 `borrow_confirm` 人工门（不依赖 agent 主动调用）；未经授权的已借用标签页上的任何 `meta.driver="bsk"` 动作都会被 `PermissionError` 拒绝。
 
 ### 路由（`meta.driver`）
 

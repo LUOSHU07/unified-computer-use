@@ -129,14 +129,14 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 
 ## 安全规则（必须遵守）
 
-- **借用确认 = 浏览器弹窗（点一下）**：bsk 后端借用用户标签时，`tab borrow` 弹出浏览器确认框，用户点「允许」即确认，**无需命令行**。`borrow_confirm` 是**可选的文件门**（默认 fail-closed），仅当 agent 需要比弹窗更高一档的显式授权时才主动调用；`attach_page` 不强制前置它。
+- **借用确认强制门**：bsk 后端借用用户标签时，运行时**强制**先走 `borrow_confirm` 文件门（`ucu answer ... --decision approve`），未通过、被拒绝或超时一律 fail-closed 并降级自有 Agent Window；通过后 `tab borrow` 仍会弹出浏览器确认框，用户点「允许」才完成借用。未经确认，运行时拒绝任何在已借用标签页上的动作。
 - **不碰真实默认 profile**：浏览器驱动用 Playwright 独立实例，不注入用户的日常登录态。
 - **request_help**：验证码/登录/需要人工判断的步骤，发 `request_help` 交回人工，不硬闯。
 - **错误统一返回**：所有异常转为 `{"ok":false,"error":"..."}`（exit 1），agent 据此判读，不要靠猜。
 
 ## 局限（已知）
 
-- 桌面驱动只支持 Windows UIA 暴露的控件与 Control Pattern；不保证适配自绘界面、远程图像、Citrix 等场景，macOS/Linux 需另接后端。
+- 桌面驱动仅支持 Windows UIA，且 `uiautomation` 在 Windows 动作调用时才延迟导入：macOS/Linux 上导入 runtime / 运行 `ucu doctor` 不会报错，执行桌面动作会明确报「仅支持 Windows」。不保证适配自绘界面、远程图像、Citrix 等场景。浏览器驱动在 Windows/macOS/Linux 均自动探测系统 Edge/Chrome（macOS 查 `/Applications`，Linux 查 PATH，可用 `UUC_BROWSER_PATH` 覆盖）。
 - 浏览器 `observe` 已实现为**结构化优先 + 视觉兜底**：结构化足够返回 `@eN` 引用，结构化不足（canvas 主导、无交互元素、或 `meta.force_vision=true`）才截图，由调用方做视觉分析。桌面 `press/screenshot/evaluate/observe` 尚未实现，预留动作会明确报错。
 - 人工协作分两通道：**问答门**（`borrow_confirm`/`request_help` 落盘 `<workdir>/hre/req_<id>.json`、`ucu answer` 应答）与**控制权通道**（`ucu handoff --to human|agent` 或控制面板点一下随时接管/交还，`cooperate` 让出并等交还）。两者均默认 fail-closed，`meta.timeout`（秒，默认 300）控制等待上限。控制权通道已有图形化（`control_panel.py`）；问答门仍走 CLI/文件应答。
 - **bsk 窗口复用**：`UUC_BSK_KEEP_SESSION=1`（默认）下，一个 scope 的 Agent Window **只建一次、跨调用复用**，不会每次操作都新开窗口。想每次独立窗口设 `=0`。借用是「移入式」——`tab borrow` 把用户标签移入 Agent Window、`tab return` 归还；**原地借用（不新建窗口、在用户窗口直接操作）bsk 0.6.0 尚不支持**（动作命令报 `permission_denied: Actions require an owned task tab`），需求见 `references/in-place-borrow-request.md`。

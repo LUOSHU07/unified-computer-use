@@ -29,6 +29,8 @@ class UnifiedRuntime:
         self.control = ControlChannel(work_dir)
         self.human = HumanInTheLoop(work_dir, control=self.control)
         self._bsk = None
+        # 借用用户标签页必须经过 borrow_confirm 人工门；通过后才置 True
+        self._borrow_authorized = False
 
     @property
     def browser(self) -> BrowserDriver:
@@ -47,11 +49,29 @@ class UnifiedRuntime:
     def attach_bsk_page(self, url: str, tab_id=None, prefer_borrow: bool | None = None) -> dict:
         """按窗口策略取得可操作页面。
 
-        借用的人工确认门是 bsk 的浏览器弹窗（用户点一下确认），不强制前置
-        borrow_confirm 文件门——后者是 agent 在需要更高授权时才主动调用的软门。
+        借用用户标签页必须先通过运行时强制人工门 borrow_confirm（不依赖 agent 自觉调用）；
+        未通过、被拒绝或超时一律不借用，降级自有 Agent Window（fail-closed）。
         """
-        return self._bsk_driver().attach_page(url, tab_id=tab_id,
-                                              prefer_borrow=prefer_borrow)
+        drv = self._bsk_driver()
+        mode = getattr(drv, "_window_mode", "auto")
+        wants_borrow = (mode in ("borrow", "auto")) if prefer_borrow is None else bool(prefer_borrow)
+        already_borrowed = getattr(drv, "_borrowed_tab", None) is not None
+        if wants_borrow and not already_borrowed:
+            timeout = float(getattr(drv, "_borrow_timeout", 60.0) or 60.0)
+            target = f"bsk-tab:{tab_id}" if tab_id is not None else "bsk-user-tab"
+            try:
+                self.human.execute(Action(
+                    type="borrow_confirm", target=target, meta={"timeout": timeout}
+                ))
+            except Exception as e:  # noqa: BLE001 — 拒绝/超时/无人应答：fail-closed
+                result = drv.attach_page(url, tab_id=tab_id, prefer_borrow=False)
+                if isinstance(result, dict):
+                    result = dict(result)
+                    result["borrow_denied"] = f"{type(e).__name__}: {e}"
+                    result.setdefault("reason", "borrow_confirm 未通过，已降级为自有窗口")
+                return result
+            self._borrow_authorized = True
+        return drv.attach_page(url, tab_id=tab_id, prefer_borrow=prefer_borrow)
 
     def execute(self, a: Action) -> Observation:
         if a.type in _HUMAN_TYPES:
@@ -60,13 +80,20 @@ class UnifiedRuntime:
         if driver == "desktop":
             return self.desktop.execute(a)
         if driver == "bsk":
+            # 运行时强制拦截：当前持有借用标签页但未通过 borrow_confirm 授权时，一律拒绝
+            drv = self._bsk_driver()
+            if (getattr(drv, "_borrowed_tab", None) is not None
+                    and not getattr(self, "_borrow_authorized", False)):
+                raise PermissionError(
+                    "borrow_confirm 未通过：未经人工确认不得操作已借用的用户标签页"
+                )
             # bsk 借用用户窗口时同样受控制权约束：人工接管期间变更动作阻塞，
             # 交还后失效旧引用（迫使重新 snapshot），与 Playwright 后端一致。
             if a.type in _MUTATING_BROWSER:
                 waited, _ = self.control.wait_agent(timeout=float(a.meta.get("control_timeout", 300)))
                 if waited:
-                    self._bsk_driver().invalidate_snapshot()
-            return self._bsk_driver().execute(a)
+                    drv.invalidate_snapshot()
+            return drv.execute(a)
         # 浏览器（Playwright 兜底）变更型动作前检查控制权：人工接管时阻塞；交还后失效旧快照。
         if a.type in _MUTATING_BROWSER:
             waited, _ = self.control.wait_agent(timeout=float(a.meta.get("control_timeout", 300)))

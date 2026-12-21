@@ -220,11 +220,14 @@ def _cmd_doctor(args) -> int:
             ))
     except Exception as e:
         checks.append(("playwright", f"MISSING ({e})"))
-    try:
-        import uiautomation  # noqa: F401
-        checks.append(("uiautomation", "ok"))
-    except Exception as e:
-        checks.append(("uiautomation", f"MISSING ({e})"))
+    if sys.platform != "win32":
+        checks.append(("uiautomation", f"skipped (non-Windows: {sys.platform})"))
+    else:
+        try:
+            import uiautomation  # noqa: F401
+            checks.append(("uiautomation", "ok"))
+        except Exception as e:
+            checks.append(("uiautomation", f"MISSING ({e})"))
     try:
         from drivers.browser import find_browser
         checks.append(("browser", find_browser()))

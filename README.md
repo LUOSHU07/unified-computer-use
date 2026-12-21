@@ -8,7 +8,7 @@ One CLI (`scripts/ucu.py`) and one protocol (`scripts/protocol.py`) cover both b
 
 - **Browser** — `navigate` / `click` / `fill` / `read` / `press` / `snapshot` / `evaluate` / `screenshot` (Playwright + system Edge/Chrome; `@eN` token-efficient element refs)
 - **Desktop** — `navigate` (launch) / `fill` / `read` / `click` / `snapshot` (Windows UI Automation, ValuePattern/InvokePattern, no mouse simulation)
-- **Human-in-the-loop primitives** — `borrow_confirm` / `request_help` / `cooperate`; approvals must be requested explicitly by the caller, not automatically enforced by the runtime
+- **Human-in-the-loop primitives** — `borrow_confirm` / `request_help` / `cooperate`; `borrow_confirm` is enforced by the runtime before any user-tab borrow (fail-closed, falls back to an owned window)
 - **Two modes** — in-process (`ucu run`) and persistent daemon (`ucu serve` + `ucu call`)
 
 ## Install
@@ -17,7 +17,7 @@ One CLI (`scripts/ucu.py`) and one protocol (`scripts/protocol.py`) cover both b
 powershell -ExecutionPolicy Bypass -File scripts/install.ps1
 ```
 
-Requires Python 3.10+, `playwright>=1.65`, and (for desktop) `uiautomation` on Windows. The browser driver auto-detects system Edge/Chrome — no browser download needed.
+Requires Python 3.10+, `playwright>=1.65`, and (for desktop) `uiautomation` on Windows (imported lazily, so `ucu doctor` also runs on macOS/Linux). The browser driver auto-detects system Edge/Chrome on Windows, macOS and Linux — no browser download needed; set `UUC_BROWSER_PATH` to override.
 
 `playwright>=1.65` is not a stylistic pin: `@eN` element refs resolve through `Page.get_by_ref`, which is absent in 1.62.0 (measured) and present in 1.65.1 (measured). Below that floor every `@eN` action fails. `ucu doctor` probes the capability rather than only importing the package, so a too-old install reports `MISSING get_by_ref` with the upgrade command and exits 1.
 

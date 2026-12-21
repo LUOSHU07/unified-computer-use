@@ -7,6 +7,8 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
+import sys
 
 from playwright.sync_api import sync_playwright
 
@@ -60,40 +62,67 @@ _CANDIDATE_PATHS = [
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
 ]
 
+_MAC_CANDIDATE_PATHS = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+    os.path.expanduser("~/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+]
+
+_UNIX_BROWSER_BINARIES = [
+    "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+    "microsoft-edge", "microsoft-edge-stable", "brave-browser",
+]
+
 
 def find_browser() -> str:
-    """探测 Edge/Chrome 可执行文件。顺序：环境变量 → 常见路径 → 注册表。"""
-    candidates = list(_CANDIDATE_PATHS)  # 局部复制，避免每次调用污染模块级列表
-    # 1. 环境变量
+    """探测 Edge/Chrome 可执行文件。顺序：环境变量 → 平台常见路径/PATH → 注册表（Windows）。"""
+    # 1. 环境变量（各平台通用）
     for var in ("UUC_BROWSER_PATH", "EDGE_PATH", "CHROME_PATH"):
         p = os.environ.get(var)
         if p and os.path.isfile(p):
             return p
-    # 2. 常见安装路径
-    user = os.environ.get("USERNAME", "")
-    if user:
-        candidates.append(rf"C:\Users\{user}\AppData\Local\Google\Chrome\Application\chrome.exe")
+    # 2. 平台常见安装路径
+    candidates = list(_CANDIDATE_PATHS)  # 局部复制，避免每次调用污染模块级列表
+    if sys.platform == "darwin":
+        candidates = list(_MAC_CANDIDATE_PATHS)
+    elif sys.platform.startswith("linux"):
+        candidates = []
+    if sys.platform != "win32":
+        for name in _UNIX_BROWSER_BINARIES:
+            found = shutil.which(name)
+            if found:
+                return found
+    elif os.environ.get("USERNAME"):
+        candidates.append(
+            rf"C:\Users\{os.environ['USERNAME']}\AppData\Local\Google\Chrome\Application\chrome.exe"
+        )
     for p in candidates:
         if os.path.isfile(p):
             return p
     # 3. Windows 注册表（仅 Windows）
-    try:
-        import winreg
-        for hive, key in (
-            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"),
-            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe"),
-            (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"),
-        ):
-            try:
-                with winreg.OpenKey(hive, key) as k:
-                    v, _ = winreg.QueryValueEx(k, None)
-                    if v and os.path.isfile(v):
-                        return v
-            except OSError:
-                continue
-    except ImportError:
-        pass
-    raise FileNotFoundError("未找到 Edge/Chrome，请设置环境变量 UUC_BROWSER_PATH 指向浏览器可执行文件")
+    if sys.platform == "win32":
+        try:
+            import winreg
+            for hive, key in (
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe"),
+                (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"),
+            ):
+                try:
+                    with winreg.OpenKey(hive, key) as k:
+                        v, _ = winreg.QueryValueEx(k, None)
+                        if v and os.path.isfile(v):
+                            return v
+                except OSError:
+                    continue
+        except ImportError:
+            pass
+    raise FileNotFoundError(
+        "未找到 Edge/Chrome，请设置环境变量 UUC_BROWSER_PATH 指向浏览器可执行文件"
+    )
 
 
 class BrowserDriver:
@@ -103,6 +132,7 @@ class BrowserDriver:
         # 默认 Temp 目录在受限环境里对 Node 驱动 mkdtemp 可能报 EPERM，改用受控目录
         os.environ["TMP"] = tmp_dir
         os.environ["TEMP"] = tmp_dir
+        os.environ["TMPDIR"] = tmp_dir
         self._pw = sync_playwright().start()
         self._cdp_url = cdp_url
         # snapshot 时保存 aria ref；导航后失效。动作用 get_by_ref 惰性重解析，不持有 ElementHandle。
