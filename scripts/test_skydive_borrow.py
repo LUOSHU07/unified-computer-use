@@ -352,6 +352,18 @@ def test_click_saves_downloads_and_reports_paths(tmp_path):
     assert "downloads" not in obs2.meta
 
 
+def test_observe_min_structured_elements_null_falls_back():
+    """observe 的 min_structured_elements=null 不应在与 int 比较时抛 TypeError。"""
+    page = _FakePage('- button "Save" [ref=e1]')
+    page.evaluate = lambda js, sel=None: {  # noqa: ARG005
+        "visible_interactives": 5, "canvas_count": 1,
+        "canvas_area_ratio": 0.5, "body_text_length": 10,
+    }
+    drv = _browser_drv(page)
+    obs = drv._observe(Action(type="observe", meta={"min_structured_elements": None}))
+    assert obs.meta["observation_source"] == "structured"
+
+
 # ---------- 人工 stop ----------
 
 def test_control_stop_and_handoff(tmp_path):

@@ -500,7 +500,10 @@ class BrowserDriver:
         4. 否则 → 结构化快照。
         """
         stats = self._structured_stats()
-        min_elements = a.meta.get("min_structured_elements", 2)
+        try:
+            min_elements = int(a.meta.get("min_structured_elements", 2))
+        except (TypeError, ValueError):
+            min_elements = 2  # null/非数字回退默认，避免与 int 比较时 TypeError
         if a.meta.get("force_vision"):
             source, reason = "vision", "force_vision"
         elif stats["canvas_area_ratio"] >= 0.3 and stats["visible_interactives"] < min_elements:
