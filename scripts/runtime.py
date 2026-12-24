@@ -20,6 +20,14 @@ _HUMAN_TYPES = {"request_help", "borrow_confirm", "cooperate"}
 _MUTATING_BROWSER = {"navigate", "click", "fill", "press"}
 
 
+def _meta_seconds(meta: dict, key: str, default: float) -> float:
+    """读取 meta 里的秒数：null/非数字回退默认，避免 float(None) 抛 TypeError。"""
+    try:
+        return float(meta.get(key, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
 class UnifiedRuntime:
     def __init__(self, work_dir: str, headless: bool = True, cdp_url: str | None = None):
         self.work_dir = work_dir
@@ -122,7 +130,7 @@ class UnifiedRuntime:
             return self._bsk_driver()
         return self.browser
 
-    def _confirm_destructive(self, a: Action) -> None:
+    def _confirm_destructive(self, a: Action, drv=None) -> None:
         """高危动作运行时强制人工门（借鉴 Skydive：不可逆动作前先复核/批准）。
 
         click 目标的可读名称命中高风险词时，动作不下发，先经 request_help 文件门
@@ -132,7 +140,8 @@ class UnifiedRuntime:
         if os.environ.get("UUC_DANGER_GATE", "1").strip() == "0":
             return
         try:
-            drv = self._driver_for_label(a)
+            if drv is None:
+                drv = self._driver_for_label(a)
             fn = getattr(drv, "label_of", None)
             label = fn(a.target) if callable(fn) else (a.target or "")
         except Exception:  # noqa: BLE001 — 拿不到名称时交给后续派发报错
@@ -143,10 +152,7 @@ class UnifiedRuntime:
         if not kw:
             return
         # 与 human._timeout_seconds 一致：null/非数字回退默认，不因参数崩溃或误报 TypeError
-        try:
-            timeout = float(a.meta.get("confirm_timeout", 300))
-        except (TypeError, ValueError):
-            timeout = 300.0
+        timeout = _meta_seconds(a.meta, "confirm_timeout", 300.0)
         try:
             self.human.execute(Action(
                 type="request_help",
@@ -164,10 +170,9 @@ class UnifiedRuntime:
         if a.type in _HUMAN_TYPES:
             return self.human.execute(a)
         self._raise_if_stopped()
-        if a.type == "click":
-            self._confirm_destructive(a)
         driver = a.meta.get("driver")
         if driver == "desktop":
+            self._confirm_destructive(a)
             return self.desktop.execute(a)
         if driver == "bsk":
             # 运行时强制拦截：当前持有借用标签页但未通过 borrow_confirm 授权时，一律拒绝
@@ -180,13 +185,17 @@ class UnifiedRuntime:
             # bsk 借用用户窗口时同样受控制权约束：人工接管期间变更动作阻塞，
             # 交还后失效旧引用（迫使重新 snapshot），与 Playwright 后端一致。
             if a.type in _MUTATING_BROWSER:
-                waited, _ = self.control.wait_agent(timeout=float(a.meta.get("control_timeout", 300)))
+                waited, _ = self.control.wait_agent(
+                    timeout=_meta_seconds(a.meta, "control_timeout", 300.0))
                 if waited:
                     drv.invalidate_snapshot()
+            # 控制权/借用授权都通过后才做高危动作门：人工接管中不弹多余请求
+            self._confirm_destructive(a, drv=drv)
             return drv.execute(a)
         # 浏览器（Playwright 兜底）变更型动作前检查控制权：人工接管时阻塞；交还后失效旧快照。
         if a.type in _MUTATING_BROWSER:
-            waited, _ = self.control.wait_agent(timeout=float(a.meta.get("control_timeout", 300)))
+            waited, _ = self.control.wait_agent(
+                timeout=_meta_seconds(a.meta, "control_timeout", 300.0))
             if waited:
                 self.browser.invalidate_snapshot()
         # 通过 --cdp 接管外部浏览器：未经 borrow_confirm 授权不得派发任何动作
@@ -195,6 +204,7 @@ class UnifiedRuntime:
             raise PermissionError(
                 "borrow_confirm 未通过：未经人工确认不得操作通过调试端口接管的浏览器（CDP）"
             )
+        self._confirm_destructive(a)
         return self.browser.execute(a)
 
     def close(self):

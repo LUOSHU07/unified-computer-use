@@ -129,6 +129,38 @@ def test_confirm_timeout_null_falls_back_to_default():
     assert act.meta["timeout"] == 300.0, act.meta
 
 
+def test_takeover_precedence_over_destructive_prompt():
+    """人工接管阻塞应先于高危确认请求：接管期间不应再弹 request_help。"""
+    rt = _rt()
+    rt._browser.label_of.return_value = "清空库存"
+    rt.control.wait_agent.side_effect = PermissionError("人工已停止（ucu stop）")
+    with pytest.raises(PermissionError, match="人工已停止"):
+        rt.execute(Action(type="click", target="@e1"))
+    assert rt.human.execute.call_count == 0
+    assert rt._browser.execute.call_count == 0
+
+
+def test_control_timeout_null_falls_back():
+    rt = _rt()
+    rt._browser.label_of.return_value = "Save"
+    rt.execute(Action(type="click", target="@e1", meta={"control_timeout": None}))
+    assert rt.control.wait_agent.call_args.kwargs["timeout"] == 300.0
+
+
+def test_bsk_borrow_auth_precedes_destructive_prompt():
+    """未授权的借用标签页直接拒绝，不应先弹高危确认。"""
+    rt = _rt()
+    rt._borrow_authorized = False
+    drv = mock.Mock()
+    drv._borrowed_tab = 42
+    drv.label_of = mock.Mock(return_value="清空库存")
+    rt._bsk = drv
+    with pytest.raises(PermissionError, match="borrow_confirm"):
+        rt.execute(Action(type="click", target="@e1", meta={"driver": "bsk"}))
+    assert rt.human.execute.call_count == 0
+    assert drv.execute.call_count == 0
+
+
 # ---------- 画面版本绑定 / changed 回执 / 密码掩码 ----------
 
 class _FakeLocator:
