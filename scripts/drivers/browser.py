@@ -161,6 +161,8 @@ class BrowserDriver:
         self._aria_refs = []
         # 快照缓存：{signature, version, aria_refs}，供 meta.cache=true 时省 token。
         self._snapshot_cache = None
+        # click 触发的下载统一落盘到这里（<workdir>/tmp/downloads），路径回传在 meta.downloads
+        self._download_dir = os.path.join(tmp_dir, "downloads")
         try:
             if cdp_url:
                 # 接管已运行的浏览器：连接其 DevTools 端口，不新开进程
@@ -324,14 +326,61 @@ class BrowserDriver:
         except Exception:  # noqa: BLE001
             pass  # count 本身失败（如页面导航中）时交给 click/fill 的正常等待逻辑
 
+    def _save_downloads(self, pending: list) -> list[str]:
+        """把 click 期间触发的下载落盘到 <tmp_dir>/downloads，返回保存路径（重名自动加序号）。"""
+        saved: list[str] = []
+        for dl in pending:
+            try:
+                name = os.path.basename(str(dl.suggested_filename or "") or "download.bin")
+                if not name:
+                    name = "download.bin"
+                os.makedirs(self._download_dir, exist_ok=True)
+                stem, ext = os.path.splitext(name)
+                dest = os.path.join(self._download_dir, name)
+                i = 1
+                while os.path.exists(dest):
+                    dest = os.path.join(self._download_dir, f"{stem}-{i}{ext}")
+                    i += 1
+                dl.save_as(dest)
+                saved.append(dest)
+            except Exception:  # noqa: BLE001 — 单个下载保存失败不影响动作本体结果
+                continue
+        return saved
+
     def _click(self, a: Action) -> Observation:
         before = self._page_raw()
         self._verify_version(a, snap=before[2])
         loc = self._resolve(a.target)
         self._ensure_attached(loc, a.target)
-        loc.click()
+        pending: list = []
+
+        def handler(dl):  # noqa: ANN001 — Playwright 会给回调对象挂内部属性，不能用内置方法
+            pending.append(dl)
+
+        can_watch = callable(getattr(self._page, "on", None)) and callable(
+            getattr(self._page, "remove_listener", None))
+        if can_watch:
+            self._page.on("download", handler)
+        try:
+            loc.click()
+            if can_watch:
+                # 下载事件可能在 click 返回后才派发；短暂等一下，避免漏收或误把文件丢在临时目录
+                try:
+                    self._page.wait_for_timeout(100)
+                except Exception:  # noqa: BLE001
+                    pass
+        finally:
+            if can_watch:
+                try:
+                    self._page.remove_listener("download", handler)
+                except Exception:  # noqa: BLE001
+                    pass
         obs = Observation(kind="text", text=f"clicked {a.target}")
         obs.meta["changed"] = self._page_raw() != before
+        if pending:
+            files = self._save_downloads(pending)
+            if files:
+                obs.meta["downloads"] = files
         return obs
 
     def _fill(self, a: Action) -> Observation:

@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import sys
 import types
 from unittest import mock
@@ -161,6 +162,27 @@ def test_bsk_borrow_auth_precedes_destructive_prompt():
     assert drv.execute.call_count == 0
 
 
+def test_cdp_borrow_denied_not_prompted_twice(monkeypatch):
+    """--cdp 接管被拒时，高危 click 不得吞掉 borrow 拒绝再重复弹一次门。"""
+    import runtime as runtime_mod
+    rt = UnifiedRuntime.__new__(UnifiedRuntime)
+    rt._browser = None
+    rt._browser_kwargs = {}
+    rt.desktop = mock.Mock()
+    rt.human = mock.Mock()
+    rt.human.execute = mock.Mock(side_effect=PermissionError("人工拒绝借用"))
+    rt.control = mock.Mock()
+    rt.control.wait_agent.return_value = (False, "")
+    rt._cdp_url = "http://127.0.0.1:9222"
+    rt._cdp_authorized = False
+    created = []
+    monkeypatch.setattr(runtime_mod, "BrowserDriver", lambda **kw: created.append(kw))
+    with pytest.raises(PermissionError, match="borrow_confirm"):
+        rt.execute(Action(type="click", target="清空库存"))
+    assert rt.human.execute.call_count == 1, "拒绝借用只应答一次，不应重复弹门"
+    assert created == [], "未获批准不得创建 CDP 连接"
+
+
 # ---------- 画面版本绑定 / changed 回执 / 密码掩码 ----------
 
 class _FakeLocator:
@@ -180,6 +202,9 @@ class _FakeLocator:
     def click(self):
         self.page.clicked += 1
         self.page.snap = self.page.snap_after_click
+        for dl in self.page.downloads_on_click:
+            for fn in list(self.page.listeners.get("download", [])):
+                fn(dl)
 
     def fill(self, value):
         self.page.filled = value
@@ -211,6 +236,19 @@ class _FakePage:
         self.tag = "input"
         self.typ = "text"
         self.value = ""
+        self.listeners = {}
+        self.downloads_on_click = []
+
+    def on(self, event, handler):
+        self.listeners.setdefault(event, []).append(handler)
+
+    def remove_listener(self, event, handler):
+        items = self.listeners.get(event, [])
+        if handler in items:
+            items.remove(handler)
+
+    def wait_for_timeout(self, ms):
+        return None
 
     def aria_snapshot(self, mode="ai"):
         return self.snap
@@ -285,6 +323,33 @@ def test_password_read_is_masked():
     obs = drv._read(Action(type="read", target="#pw"))
     assert obs.text == "••••••" and obs.meta.get("redacted") is True
     assert "s3cret" not in obs.text
+
+
+# ---------- click 触发的下载落盘 ----------
+
+class _FakeDownload:
+    def __init__(self, name, content="lot,drift\n"):
+        self.suggested_filename = name
+        self.content = content
+
+    def save_as(self, path):
+        pathlib.Path(path).write_text(self.content, encoding="utf-8")
+
+
+def test_click_saves_downloads_and_reports_paths(tmp_path):
+    page = _FakePage('- link "导出异常批号草稿 CSV（只读安全）" [ref=e1]')
+    page.downloads_on_click = [_FakeDownload("flagged_lots_draft.csv"), _FakeDownload("flagged_lots_draft.csv")]
+    drv = _browser_drv(page)
+    drv._download_dir = str(tmp_path / "downloads")
+    obs = drv._click(Action(type="click", target="#dl"))
+    files = obs.meta.get("downloads") or []
+    assert [os.path.basename(p) for p in files] == ["flagged_lots_draft.csv", "flagged_lots_draft-1.csv"]
+    assert pathlib.Path(files[0]).read_text(encoding="utf-8") == "lot,drift\n"
+    # 监听在点击后移除，且普通 click 不带 downloads 字段
+    assert page.listeners.get("download") == []
+    page.downloads_on_click = []
+    obs2 = drv._click(Action(type="click", target="#b"))
+    assert "downloads" not in obs2.meta
 
 
 # ---------- 人工 stop ----------

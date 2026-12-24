@@ -141,7 +141,7 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 - **不请求放开沙箱全盘权限**：浏览器或依赖启动失败时按 `ucu doctor` 的报错修复（`UUC_BROWSER_PATH`、`python -m playwright install chromium`），临时目录（`TMP`/`TEMP`/`TMPDIR`/`MAC_CHROMIUM_TMPDIR`）已由驱动自动指向 `workdir/tmp`；不得请求放开沙箱全部权限或关闭沙箱。
 - **不碰真实默认 profile**：浏览器驱动用 Playwright 独立实例，不注入用户的日常登录态。
 - **高危动作强制门**：`click` 的目标名命中高风险词（清空/清库/删除/覆盖/重置/提交/发送/支付/下单…）时，运行时不会直接点击，而是自动发 `request_help` 等人工 `ucu answer --id <id> --decision approve`；拒绝或超时（默认 300 秒，`meta.confirm_timeout` 可调）一律不点击。宿主机可用 `UUC_DANGER_GATE=0` 关闭。
-- **动作绑定画面版本**：把 `snapshot` 返回的 `meta.version` 放进 `click`/`fill`/`read`/`press` 的 `meta.version`，页面一变或版本过期即抛 `StaleSnapshotError`，必须重新 `snapshot`；`click`/`fill`/`press` 的观察带 `meta.changed`，`false` 表示已派发但未观察到界面变化。
+- **动作绑定画面版本**：把 `snapshot` 返回的 `meta.version` 放进 `click`/`fill`/`read`/`press` 的 `meta.version`，页面一变或版本过期即抛 `StaleSnapshotError`，必须重新 `snapshot`；`click`/`fill`/`press` 的观察带 `meta.changed`，`false` 表示已派发但未观察到界面变化。`click` 触发的浏览器下载自动存到 `<workdir>/tmp/downloads/`，路径见 `meta.downloads`。
 - **request_help**：验证码/登录/需要人工判断的步骤，发 `request_help` 交回人工，不硬闯。
 - **错误统一返回**：所有异常转为 `{"ok":false,"error":"..."}`（exit 1），agent 据此判读，不要靠猜。
 

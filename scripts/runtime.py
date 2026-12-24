@@ -144,6 +144,8 @@ class UnifiedRuntime:
                 drv = self._driver_for_label(a)
             fn = getattr(drv, "label_of", None)
             label = fn(a.target) if callable(fn) else (a.target or "")
+        except PermissionError:
+            raise  # 例如 --cdp 接管被人工拒绝：原样上抛，不吞掉再重复弹门
         except Exception:  # noqa: BLE001 — 拿不到名称时交给后续派发报错
             label = a.target or ""
         if not isinstance(label, str):
