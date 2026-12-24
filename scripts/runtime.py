@@ -142,13 +142,18 @@ class UnifiedRuntime:
         kw = destructive_keyword(label)
         if not kw:
             return
+        # 与 human._timeout_seconds 一致：null/非数字回退默认，不因参数崩溃或误报 TypeError
+        try:
+            timeout = float(a.meta.get("confirm_timeout", 300))
+        except (TypeError, ValueError):
+            timeout = 300.0
         try:
             self.human.execute(Action(
                 type="request_help",
                 target=label,
                 value=(f"高危动作待人工批准：click「{label}」（命中高风险词「{kw}」）；"
                        f"批准后才真正执行"),
-                meta={"timeout": float(a.meta.get("confirm_timeout", 300))},
+                meta={"timeout": timeout},
             ))
         except Exception as e:  # noqa: BLE001 — 拒绝/超时：fail-closed，不点击
             raise PermissionError(

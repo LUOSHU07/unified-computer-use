@@ -33,7 +33,7 @@ JSON 字段：`type`（必填）、`target`、`value`、`artifact`、`meta`。
 ### 运行时安全门（借鉴 Skydive 的交互语义）
 
 - **动作-画面版本绑定**：`snapshot` 返回 `meta.version`（可动作树签名）。`click`/`fill`/`read`/`press` 带上 `meta.version` 时，驱动会校验它仍是最近一次快照且页面可动作树未变；过期或页面已变抛 `StaleSnapshotError`（`ValueError` 子类），必须重新 `snapshot` 复用新 `@eN`。不带 `meta.version` 时保持原行为。
-- **高危动作门**：`click` 目标可读名称命中高风险词（中文：清空/清库/清盘/清除/删除/永久删除/移除/覆盖/重置/格式化/销毁/注销/停用/提交/发送/支付/付款/下单/结账/确认订单；英文：delete/remove/erase/wipe/purge/truncate/overwrite/reset/format/destroy/deactivate/submit/send/pay/purchase/checkout/place order）时，动作**不派发**，运行时自动发 `request_help`（target=按钮名），人工 `ucu answer --id <id> --decision approve` 后才真正点击；拒绝/超时抛 `PermissionError`。等待上限 `meta.confirm_timeout`（默认 300 秒）；宿主机设 `UUC_DANGER_GATE=0` 可关闭本门。
+- **高危动作门**：`click` 目标可读名称命中高风险词（中文：清空/清库/清盘/清除/删除/永久删除/移除/覆盖/重置/格式化/销毁/注销/停用/提交/发送/支付/付款/下单/结账/确认订单；英文：delete/remove/erase/wipe/purge/truncate/overwrite/reset/destroy/deactivate/submit/send/pay/purchase/checkout/place order）时，动作**不派发**，运行时自动发 `request_help`（target=按钮名），人工 `ucu answer --id <id> --decision approve` 后才真正点击；拒绝/超时抛 `PermissionError`。等待上限 `meta.confirm_timeout`（默认 300 秒；null/非数字回退默认）；宿主机设 `UUC_DANGER_GATE=0` 可关闭本门。目标若是 CSS 选择器，浏览器驱动会先读首元素的 aria-label/可见文本再判定（尽力而为，仍建议用 `@eN` 或 `role=… name=…`）。
 - **执行回执**：`click`/`fill`/`press` 的观察带 `meta.changed`（动作前后 url/title/aria 全文指纹是否变化），`false` 表示已派发但未观察到界面变化，不要直接当作成功。
 - **人工停止**：`ucu stop` 写 `control.json` 的 `stop=true` 并接管控制权——未决的人工门等待（问答门/接管等待）立即以 `PermissionError` 结束，后续动作被拒；人工 `ucu handoff --to agent` 交还后恢复。
 - **演练**：`ucu run --dry-run` 只解析/校验动作并回显 `{"dry_run":true,"action":{...}}`，不创建运行时、不派发。

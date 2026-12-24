@@ -36,8 +36,9 @@ _DESTRUCTIVE_ZH: tuple[str, ...] = (
     "格式化", "销毁", "注销", "停用", "提交", "发送", "支付", "付款", "下单",
     "结账", "确认订单",
 )
+# 注：英文不列 "format"——富文本/代码编辑器里 format 多为排版，中文只留「格式化」。
 _DESTRUCTIVE_EN_RE = re.compile(
-    r"\b(?:delete|remove|erase|wipe|purge|truncate|overwrite|reset|format|destroy|"
+    r"\b(?:delete|remove|erase|wipe|purge|truncate|overwrite|reset|destroy|"
     r"deactivate|submit|send|pay|purchase|checkout|place order)\b",
     re.IGNORECASE,
 )

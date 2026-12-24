@@ -224,17 +224,21 @@ class BrowserDriver:
         self._snapshot_cache = None
 
     # ---- 画面版本 / 高危动作标签（借鉴 Skydive：动作必须绑定它所依据的画面）----
-    def _live_signature(self, limit: int | None = None) -> tuple:
-        """实时 aria 可动作树签名（与 _snapshot 的 signature 同构）。"""
-        snap = self._page.aria_snapshot(mode="ai")
+    def _actionable_signature(self, snap: str, limit: int | None = None) -> tuple:
+        """从 aria 快照文本算可动作树签名（与 _snapshot 的 signature 同构）。"""
         lim = int(limit if limit is not None else 40)
         parsed = [t for t in self._parse_aria(snap) if t[1] in _ACTIONABLE_ROLES][:lim]
         return tuple((role, name) for _, role, name in parsed)
 
-    def _verify_version(self, a: Action) -> None:
+    def _live_signature(self, limit: int | None = None) -> tuple:
+        """实时 aria 可动作树签名。"""
+        return self._actionable_signature(self._page.aria_snapshot(mode="ai"), limit)
+
+    def _verify_version(self, a: Action, snap: str | None = None) -> None:
         """动作带 meta.version 时，校验它仍对应最近一次 snapshot 且页面未变。
 
         Skydive 式约束：过期画面不得授权输入。未带 version 时保持原行为。
+        ``snap`` 可传入已取好的 aria 快照文本，避免同一次动作重复取树。
         """
         want = a.meta.get("version")
         if not want:
@@ -247,7 +251,10 @@ class BrowserDriver:
                 f"请重新 snapshot 并复用最新 @eN"
             )
         try:
-            live = self._live_signature(cache.get("limit"))
+            if snap is None:
+                live = self._live_signature(cache.get("limit"))
+            else:
+                live = self._actionable_signature(snap, cache.get("limit"))
         except Exception:  # noqa: BLE001 — 取不到实时树时不做 stale 判定
             return
         if live != cache["signature"]:
@@ -257,8 +264,8 @@ class BrowserDriver:
                 f"请重新 snapshot（当前可动作树 version={new_version}）"
             )
 
-    def _ui_state(self) -> tuple:
-        """页面级状态指纹（url/title/aria 全文哈希），用于动作前后的 changed 回执。"""
+    def _page_raw(self) -> tuple:
+        """(url, title, aria 全文)，动作前后取一次即可同时服务版本校验与 changed 回执。"""
         try:
             snap = self._page.aria_snapshot(mode="ai")
         except Exception:  # noqa: BLE001
@@ -267,8 +274,7 @@ class BrowserDriver:
             meta = (self._page.url, self._page.title())
         except Exception:  # noqa: BLE001
             meta = ("", "")
-        sig = hashlib.sha256(snap.encode("utf-8")).hexdigest()[:12]
-        return (*meta, sig)
+        return (*meta, snap)
 
     def label_of(self, target: str | None) -> str:
         """目标的可读名称（供运行时高危动作门判定）。"""
@@ -286,6 +292,15 @@ class BrowserDriver:
         m = _ROLE_TARGET.match(target)
         if m:
             return m.group(2) or ""
+        # CSS 选择器：尽量解析首元素的 aria-label / 可见文本，防止用选择器绕过高危词判定。
+        try:
+            loc = self._page.locator(target).first
+            name = loc.get_attribute("aria-label", timeout=300) or loc.inner_text(timeout=500)
+            name = (name or "").strip()
+            if name:
+                return name[:200]
+        except Exception:  # noqa: BLE001 — 解析不到就退回原始 selector 文本
+            pass
         return target
 
     def _navigate(self, a: Action) -> Observation:
@@ -310,23 +325,23 @@ class BrowserDriver:
             pass  # count 本身失败（如页面导航中）时交给 click/fill 的正常等待逻辑
 
     def _click(self, a: Action) -> Observation:
-        self._verify_version(a)
+        before = self._page_raw()
+        self._verify_version(a, snap=before[2])
         loc = self._resolve(a.target)
         self._ensure_attached(loc, a.target)
-        before = self._ui_state()
         loc.click()
         obs = Observation(kind="text", text=f"clicked {a.target}")
-        obs.meta["changed"] = self._ui_state() != before
+        obs.meta["changed"] = self._page_raw() != before
         return obs
 
     def _fill(self, a: Action) -> Observation:
-        self._verify_version(a)
+        before = self._page_raw()
+        self._verify_version(a, snap=before[2])
         loc = self._resolve(a.target)
         self._ensure_attached(loc, a.target)
-        before = self._ui_state()
         loc.fill(a.value or "")
         obs = Observation(kind="text", text=f"filled {a.target}")
-        obs.meta["changed"] = self._ui_state() != before
+        obs.meta["changed"] = self._page_raw() != before
         return obs
 
     def _read(self, a: Action) -> Observation:
@@ -353,11 +368,11 @@ class BrowserDriver:
     def _press(self, a: Action) -> Observation:
         if not a.value:
             raise ValueError("press 需要 value，例如 Control+A 或 Enter")
-        self._verify_version(a)
-        before = self._ui_state()
+        before = self._page_raw()
+        self._verify_version(a, snap=before[2])
         self._page.keyboard.press(a.value)
         obs = Observation(kind="text", text=f"pressed {a.value}")
-        obs.meta["changed"] = self._ui_state() != before
+        obs.meta["changed"] = self._page_raw() != before
         return obs
 
     def _screenshot(self, a: Action) -> Observation:

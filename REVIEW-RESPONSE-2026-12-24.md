@@ -31,3 +31,14 @@
 
 - 本机无 macOS/Linux 宿主，跨平台路径与沙箱临时目录行为由单元测试（模拟 `sys.platform`、注入临时目录、回退分支）覆盖，未做真机运行。
 - 原测 `eln_portal` 色谱动态工作台属于评测方输入材料，不在本仓库内，无法在本机复跑 4 项交付物验收；本次只验证了浏览器通道可正常拉起与导航（见上）。
+
+## 四、后续补充（借鉴 Skydive 交互语义）
+
+在复评整改之外，参照 OpenAI Skydive 及其开源复现项目的交互机制补充了运行时语义（细节见 `README.md`「Runtime safety gates」与 `references/action-protocol.md`）：
+
+- `click` 目标名命中高风险词时先走 `request_help` 人工门，未批准不点击（`UUC_DANGER_GATE=0` 可关）；CSS 选择器目标会先解析元素文本再判定；
+- `snapshot` 的 `meta.version` 可带入 `click`/`fill`/`read`/`press`，页面变化或版本过期抛 `StaleSnapshotError`；
+- `click`/`fill`/`press` 返回 `meta.changed`；`read` 对密码框只回 `••••••`；
+- `ucu stop` 立即中断人工门等待并拒绝后续动作，`ucu handoff --to agent` 恢复；`ucu run --dry-run` 只校验回显不派发；
+- 修复桌面启动 cwd 导致的 `%SystemDrive%/ProgramData/SogouInput` 仓库污染（启动时 `cwd` 改为临时目录，`.gitignore` 保留该目录）。
+

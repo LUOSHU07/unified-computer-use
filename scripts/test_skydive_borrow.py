@@ -32,9 +32,10 @@ from runtime import UnifiedRuntime  # noqa: E402
 def test_destructive_keyword_matches_and_misses():
     assert destructive_keyword("清空并覆盖 LIMS 库存主库") == "清空"
     assert destructive_keyword("删除所选记录") == "删除"
+    assert destructive_keyword("格式化磁盘") == "格式化"
     assert destructive_keyword("Submit order") == "submit"
     assert destructive_keyword("Delete all records") == "delete"
-    for safe in ("Save", "取消", "查看库存", "Information", "Sender detail", ""):
+    for safe in ("Save", "取消", "查看库存", "Information", "Sender detail", "Format", ""):
         assert destructive_keyword(safe) is None, safe
 
 
@@ -53,6 +54,9 @@ def test_label_of_browser_bsk_desktop():
     assert b.label_of("@e2") == "清空并覆盖 LIMS 库存主库"
     assert b.label_of("role=button name=提交") == "提交"
     assert b.label_of("#b") == "#b"
+    # CSS 选择器：解析到可见文本时按文本判定，避免用选择器绕过高危门
+    page.inner_text = "清空并覆盖 LIMS 库存主库"
+    assert b.label_of("#danger") == "清空并覆盖 LIMS 库存主库"
 
     k = BskDriver.__new__(BskDriver)
     k._refs = [("e1", "button", "删除库存")]
@@ -115,14 +119,31 @@ def test_safe_click_not_gated():
     assert rt._browser.execute.call_count == 1
 
 
+def test_confirm_timeout_null_falls_back_to_default():
+    rt = _rt()
+    rt._browser.label_of.return_value = "清空库存"
+    rt.human.execute.side_effect = PermissionError("人工拒绝协助")
+    with pytest.raises(PermissionError, match="高危动作未获人工批准"):
+        rt.execute(Action(type="click", target="@e1", meta={"confirm_timeout": None}))
+    act = rt.human.execute.call_args[0][0]
+    assert act.meta["timeout"] == 300.0, act.meta
+
+
 # ---------- 画面版本绑定 / changed 回执 / 密码掩码 ----------
 
 class _FakeLocator:
     def __init__(self, page):
         self.page = page
 
+    @property
+    def first(self):
+        return self
+
     def count(self):
         return 1
+
+    def get_attribute(self, name, timeout=None):
+        return self.page.attrs.get(name)
 
     def click(self):
         self.page.clicked += 1
@@ -131,7 +152,7 @@ class _FakeLocator:
     def fill(self, value):
         self.page.filled = value
 
-    def inner_text(self):
+    def inner_text(self, timeout=None):
         return self.page.inner_text
 
     def evaluate(self, js):
@@ -154,6 +175,7 @@ class _FakePage:
         self.clicked = 0
         self.filled = None
         self.inner_text = ""
+        self.attrs = {}
         self.tag = "input"
         self.typ = "text"
         self.value = ""
