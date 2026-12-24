@@ -1,12 +1,16 @@
 ---
 name: unified-computer-use
 description: >-
-  Drive a local browser (Edge/Chrome via Playwright) and Windows desktop apps
-  (via UI Automation) through one unified JSON Action/Observation protocol with
-  human-in-the-loop gates. Use when the task requires operating a real GUI —
-  clicking, filling, navigating, snapshotting elements, reading screen text, or
-  borrowing a human's window — instead of an API, file edit, or pure text output.
-  Not for API/HTTP requests, file operations, or code generation without a GUI.
+  统一界面自动化执行层：用同一套 JSON 动作/观察协议驱动本地浏览器
+  （Edge/Chrome/Chromium，Playwright）与 Windows 桌面应用（UI Automation），
+  带人工确认门。仅在任务要求操作真实 GUI 时使用：点击、填表、切换页签、截图、
+  读屏，或经确认借用已登录窗口；不用于 HTTP API 调用、文件读写或离线代码生成。
+  Unified GUI execution layer driving a local browser (Edge/Chrome/Chromium via
+  Playwright) and Windows desktop apps (UI Automation) through one JSON
+  Action/Observation protocol with human-in-the-loop gates. Use only for tasks
+  that operate a real GUI (click, fill, switch tabs, screenshot, read on-screen
+  control text, or confirmed borrow of a user's window); not for API/HTTP calls,
+  file edits, or code generation without a GUI.
 ---
 
 # 统一 Computer-Use 运行时
@@ -95,6 +99,7 @@ python scripts/ucu.py serve --cdp http://localhost:9222 --port 52810   # daemon 
 ```
 
 - 连接模式下 `close()` 只断开连接，**不会关闭**用户自己的浏览器。
+- 运行时强制门：`--cdp` 建立连接前，运行时自动发 `borrow_confirm`（目标 `cdp:<url>`）；人工 `ucu answer --decision approve` 之前不会连接，拒绝或超时一律 fail-closed 并抛 `PermissionError`。
 - Chrome/Edge **136+** 忽略指向默认 profile 的 remote-debugging 开关；**144+** 连接时按 `chrome://inspect/#remote-debugging` 的提示授权。
 - 用独立 `--user-data-dir` 隔离调试；需要登录时通过 `request_help` 让人工在独立 profile 中完成，不复制或绕过个人默认 profile 的保护。
 
@@ -130,13 +135,15 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 ## 安全规则（必须遵守）
 
 - **借用确认强制门**：bsk 后端借用用户标签时，运行时**强制**先走 `borrow_confirm` 文件门（`ucu answer ... --decision approve`），未通过、被拒绝或超时一律 fail-closed 并降级自有 Agent Window；通过后 `tab borrow` 仍会弹出浏览器确认框，用户点「允许」才完成借用。未经确认，运行时拒绝任何在已借用标签页上的动作。
+- **CDP 接管强制门**：`--cdp` 连接前运行时同样先发 `borrow_confirm`（目标 `cdp:<url>`），未获批准不建立连接；调试授权框与快通道（须显式 `UUC_FAST_SHOT=1`）的「允许远程调试」框一律由人工点击，程序不自动点。
+- **不请求放开沙箱全盘权限**：浏览器或依赖启动失败时按 `ucu doctor` 的报错修复（`UUC_BROWSER_PATH`、`python -m playwright install chromium`），临时目录（`TMP`/`TEMP`/`TMPDIR`/`MAC_CHROMIUM_TMPDIR`）已由驱动自动指向 `workdir/tmp`；不得请求放开沙箱全部权限或关闭沙箱。
 - **不碰真实默认 profile**：浏览器驱动用 Playwright 独立实例，不注入用户的日常登录态。
 - **request_help**：验证码/登录/需要人工判断的步骤，发 `request_help` 交回人工，不硬闯。
 - **错误统一返回**：所有异常转为 `{"ok":false,"error":"..."}`（exit 1），agent 据此判读，不要靠猜。
 
 ## 局限（已知）
 
-- 桌面驱动仅支持 Windows UIA，且 `uiautomation` 在 Windows 动作调用时才延迟导入：macOS/Linux 上导入 runtime / 运行 `ucu doctor` 不会报错，执行桌面动作会明确报「仅支持 Windows」。不保证适配自绘界面、远程图像、Citrix 等场景。浏览器驱动在 Windows/macOS/Linux 均自动探测系统 Edge/Chrome（macOS 查 `/Applications`，Linux 查 PATH，可用 `UUC_BROWSER_PATH` 覆盖）。
+- 桌面驱动仅支持 Windows UIA，且 `uiautomation` 在 Windows 动作调用时才延迟导入：macOS/Linux 上导入 runtime / 运行 `ucu doctor` 不会报错，执行桌面动作会明确报「仅支持 Windows」。不保证适配自绘界面、远程图像、Citrix 等场景。浏览器驱动在 Windows/macOS/Linux 均自动探测系统 Edge/Chrome/Chromium（macOS 查 `/Applications`，Linux 查 PATH，可用 `UUC_BROWSER_PATH` 覆盖）；系统没有浏览器时回退 Playwright 自带 Chromium（`python -m playwright install chromium` 安装），`ucu doctor` 对两者都认。启动前驱动把 `TMP`/`TEMP`/`TMPDIR`/`MAC_CHROMIUM_TMPDIR` 指向 `workdir/tmp`，受限沙箱无需系统临时目录写权限。
 - 浏览器 `observe` 已实现为**结构化优先 + 视觉兜底**：结构化足够返回 `@eN` 引用，结构化不足（canvas 主导、无交互元素、或 `meta.force_vision=true`）才截图，由调用方做视觉分析。桌面 `press/screenshot/evaluate/observe` 尚未实现，预留动作会明确报错。
 - 人工协作分两通道：**问答门**（`borrow_confirm`/`request_help` 落盘 `<workdir>/hre/req_<id>.json`、`ucu answer` 应答）与**控制权通道**（`ucu handoff --to human|agent` 或控制面板点一下随时接管/交还，`cooperate` 让出并等交还）。两者均默认 fail-closed，`meta.timeout`（秒，默认 300）控制等待上限。控制权通道已有图形化（`control_panel.py`）；问答门仍走 CLI/文件应答。
 - **bsk 窗口复用**：`UUC_BSK_KEEP_SESSION=1`（默认）下，一个 scope 的 Agent Window **只建一次、跨调用复用**，不会每次操作都新开窗口。想每次独立窗口设 `=0`。借用是「移入式」——`tab borrow` 把用户标签移入 Agent Window、`tab return` 归还；**原地借用（不新建窗口、在用户窗口直接操作）bsk 0.6.0 尚不支持**（动作命令报 `permission_denied: Actions require an owned task tab`），需求见 `references/in-place-borrow-request.md`。
@@ -162,7 +169,7 @@ python scripts/ucu.py session --workdir .\ucu-session   # 默认有头；--headl
 走常驻 daemon 时截图复用同一条 Playwright 连接：
 
 ```bash
-# 复用优先：已有 daemon 直接复用；没有才 detach 启动，启动时连接一次（弹一次授权框、自动点掉）
+# 复用优先：已有 daemon 直接复用；没有才 detach 启动，启动时连接一次（弹一次授权框，需人工点「允许」）
 python scripts/ucu.py ensure-daemon
 ```
 
@@ -175,8 +182,8 @@ python scripts/ucu.py ensure-daemon
 `edge://inspect` 开关提供的服务器。
 
 每次新建 CDP 连接，Edge 都弹「是否允许远程调试?」确认框，且它出现在浏览器所在显示器
-（多屏时可能是副屏）。常驻模式下由程序自动定位并点掉该框；需手动确认时设
-`UUC_AUTO_APPROVE_CDP=0`。关闭快通道用 `UUC_FAST_SHOT=0`。
+（多屏时可能是副屏）。该确认必须由人工亲自点「允许」，程序不会自动点击；
+快通道默认关闭，只有显式设置 `UUC_FAST_SHOT=1` 时才预热（且要求控制权在 agent 一侧）。
 
 **弹框没有「永久关闭」开关**（Chrome/Edge 136+ 的安全设计，拦的就是「外部进程接入默认
 profile 的已运行浏览器」）。唯一能根除的是改用独立 `--user-data-dir` + `--remote-debugging-port`

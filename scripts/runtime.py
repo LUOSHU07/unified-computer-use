@@ -31,10 +31,34 @@ class UnifiedRuntime:
         self._bsk = None
         # 借用用户标签页必须经过 borrow_confirm 人工门；通过后才置 True
         self._borrow_authorized = False
+        # --cdp 接管已运行浏览器同样走 borrow_confirm 运行时强制门（fail-closed）
+        self._cdp_url = cdp_url
+        self._cdp_authorized = cdp_url is None
+
+    def _authorize_cdp(self) -> None:
+        """通过调试端口接管已运行浏览器前的运行时强制人工门。
+
+        未经 borrow_confirm 批准（或拒绝/超时）一律不连接，抛 PermissionError。
+        """
+        try:
+            self.human.execute(Action(
+                type="borrow_confirm",
+                target=f"cdp:{self._cdp_url}",
+                value="通过调试端口(CDP)接管已运行的浏览器（含登录态与已打开标签页），请确认",
+                meta={"timeout": 300},
+            ))
+        except Exception as e:  # noqa: BLE001 — 拒绝/超时/无人应答：fail-closed
+            raise PermissionError(
+                "borrow_confirm 未通过：未经人工确认不得通过调试端口接管已运行浏览器"
+                f"（{type(e).__name__}: {e}）"
+            ) from e
+        self._cdp_authorized = True
 
     @property
     def browser(self) -> BrowserDriver:
         if self._browser is None:
+            if self._cdp_url and not self._cdp_authorized:
+                self._authorize_cdp()
             self._browser = BrowserDriver(**self._browser_kwargs)
         return self._browser
 
@@ -99,6 +123,12 @@ class UnifiedRuntime:
             waited, _ = self.control.wait_agent(timeout=float(a.meta.get("control_timeout", 300)))
             if waited:
                 self.browser.invalidate_snapshot()
+        # 通过 --cdp 接管外部浏览器：未经 borrow_confirm 授权不得派发任何动作
+        if (getattr(self, "_cdp_url", None) and not getattr(self, "_cdp_authorized", False)
+                and self._browser is not None):
+            raise PermissionError(
+                "borrow_confirm 未通过：未经人工确认不得操作通过调试端口接管的浏览器（CDP）"
+            )
         return self.browser.execute(a)
 
     def close(self):

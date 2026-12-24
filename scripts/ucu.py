@@ -47,7 +47,8 @@ def _load_action(args) -> dict:
     if getattr(args, "json_str", None):
         return json.loads(args.json_str)
     if getattr(args, "file", None):
-        with open(args.file, "r", encoding="utf-8") as f:
+        # utf-8-sig：容忍 Windows 编辑器写出的带 BOM 的 UTF-8 JSON 文件
+        with open(args.file, "r", encoding="utf-8-sig") as f:
             return json.load(f)
     # 无 --json / 无文件 → 从 stdin 读（管道或重定向）
     return json.load(sys.stdin)
@@ -229,8 +230,14 @@ def _cmd_doctor(args) -> int:
         except Exception as e:
             checks.append(("uiautomation", f"MISSING ({e})"))
     try:
-        from drivers.browser import find_browser
-        checks.append(("browser", find_browser()))
+        from drivers.browser import find_browser, find_bundled_chromium
+        try:
+            checks.append(("browser", find_browser()))
+        except FileNotFoundError:
+            bundled = find_bundled_chromium()
+            if not bundled:
+                raise
+            checks.append(("browser", f"playwright bundled chromium: {bundled}"))
     except Exception as e:
         checks.append(("browser", f"MISSING ({e})"))
     ok = all(not value.startswith("MISSING") for _, value in checks)

@@ -85,3 +85,45 @@ def test_resolve_error_is_actionable(monkeypatch):
     msg = str(ei.value)
     assert "get_by_ref" in msg
     assert "playwright>=1.65" in msg
+
+
+def test_doctor_non_windows_skips_uiautomation(monkeypatch):
+    """模拟 macOS：uiautomation 标记为平台不适用跳过，不阻塞 doctor 通过。"""
+
+    class PageWithRef:
+        def get_by_ref(self, ref):  # noqa: D102, ANN001
+            return ref
+
+    from drivers import browser as bmod
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(
+        bmod, "find_browser",
+        lambda: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    )
+    rc, out = _run_doctor(monkeypatch, PageWithRef)
+    checks = dict(out["checks"])
+    assert checks["uiautomation"].startswith("skipped"), checks
+    assert not checks["browser"].startswith("MISSING"), checks
+    assert rc == 0
+
+
+def test_doctor_bundled_chromium_fallback(monkeypatch):
+    """系统未装 Edge/Chrome 但已装 Playwright 自带 Chromium 时，doctor 仍应通过。"""
+
+    class PageWithRef:
+        def get_by_ref(self, ref):  # noqa: D102, ANN001
+            return ref
+
+    from drivers import browser as bmod
+
+    def _missing():
+        raise FileNotFoundError("未找到 Edge/Chrome")
+
+    monkeypatch.setattr(bmod, "find_browser", _missing)
+    monkeypatch.setattr(bmod, "find_bundled_chromium",
+                        lambda: "/opt/ms-playwright/chromium/chrome")
+    rc, out = _run_doctor(monkeypatch, PageWithRef)
+    checks = dict(out["checks"])
+    assert checks["browser"].startswith("playwright bundled chromium"), checks
+    assert rc == 0

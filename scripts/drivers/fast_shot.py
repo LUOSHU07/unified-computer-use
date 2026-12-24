@@ -105,55 +105,6 @@ def resolve_cdp_url() -> str | None:
     return None
 
 
-def _auto_approve_enabled() -> bool:
-    return os.environ.get("UUC_AUTO_APPROVE_CDP", "").strip().lower() in ("1", "true", "yes")
-
-
-def approve_remote_debug_dialog(click: bool = True) -> bool:
-    """点掉 Edge 的「是否允许远程调试?」授权框。
-
-    Edge 对每个新 CDP 连接都弹这个确认框；它出现在 Edge 窗口所在显示器，
-    多屏环境下常常在副屏、用户看不到，表现为连接一直卡在 <ws connecting>。
-
-    只在 ``UUC_AUTO_APPROVE_CDP=1`` 时被调用——自动授予"外部应用完全控制浏览器"
-    属于安全敏感操作，必须由使用者显式开启。
-    返回是否找到了该对话框（click=False 时只探测）。
-    """
-    try:
-        import uiautomation as auto
-    except ImportError:
-        return False
-
-    # 直接在 Edge 窗口内按名称定位，避免遍历整棵树（那要几秒，会把连接超时耗尽）
-    try:
-        roots = auto.GetRootControl().GetChildren()
-    except Exception:  # noqa: BLE001
-        return False
-
-    for w in roots:
-        try:
-            if w.ControlTypeName != "WindowControl":
-                continue
-            if "Chrome_WidgetWin" not in (w.ClassName or ""):
-                continue
-        except Exception:  # noqa: BLE001
-            continue
-        try:
-            # 先确认这是远程调试授权框，避免误点其它对话框的「允许」
-            title = w.TextControl(Name="是否允许远程调试?", searchDepth=25)
-            if not title.Exists(0.35, False):
-                continue
-            btn = w.ButtonControl(Name="允许", searchDepth=25)
-            if not btn.Exists(0.35, False):
-                continue
-            if click:
-                btn.Click(simulateMove=False, waitTime=0.2)
-            return True
-        except Exception:  # noqa: BLE001
-            continue
-    return False
-
-
 def ensure_writable_tmp() -> str | None:
     """把临时目录切到一个确定可写的位置。
 
@@ -303,23 +254,8 @@ class FastShot:
             return False
 
     def _submit(self, fn, *args):
-        """在专用线程执行 fn；仅在尚未连接时，在等待期间点掉授权框。
-
-        已连接后不再查找该对话框——那次 UIA 遍历要遍历整棵窗口树，会给每张截图
-        平白增加数秒。
-        """
+        """在专用线程执行，浏览器授权由用户手动确认。"""
         fut = self._executor().submit(fn, *args)
-        if _auto_approve_enabled() and self._browser is None:
-            # 对话框通常在连接发起后一秒内弹出；UIA 定位一次约 2 秒，
-            # 循环探测会把连接超时耗光，所以等一小段后只点一次。
-            for delay in (1.2, 3.0):
-                if fut.done():
-                    break
-                time.sleep(delay)
-                if fut.done():
-                    break
-                if approve_remote_debug_dialog(click=True):
-                    break
         # 内部最坏情况：首次连接 20s + fallback 20s + 截图 10s；再留 20s 余量，
         # 否则 future 先超时，真实错误被 "TimeoutError" 掩盖，且后台线程仍占着池子。
         return fut.result(timeout=_CONNECT_TIMEOUT_S * 2 + _SHOT_TIMEOUT_S + 20)

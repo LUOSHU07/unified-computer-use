@@ -121,18 +121,40 @@ def find_browser() -> str:
         except ImportError:
             pass
     raise FileNotFoundError(
-        "未找到 Edge/Chrome，请设置环境变量 UUC_BROWSER_PATH 指向浏览器可执行文件"
+        "未找到 Edge/Chrome，请设置环境变量 UUC_BROWSER_PATH 指向浏览器可执行文件，"
+        "或执行 `python -m playwright install chromium` 安装 Playwright 自带内核"
     )
+
+
+def find_bundled_chromium() -> str | None:
+    """返回 Playwright 自带 Chromium 的可执行文件路径；未安装返回 None。"""
+    try:
+        pw = sync_playwright().start()
+        try:
+            path = pw.chromium.executable_path
+        finally:
+            pw.stop()
+    except Exception:  # noqa: BLE001 — 探测失败按“没有”处理
+        return None
+    return path if path and os.path.isfile(path) else None
+
+
+def _apply_temp_env(tmp_dir: str) -> None:
+    """把浏览器/Node/Chromium 的临时目录指向受控的 tmp_dir。
+
+    受限沙箱里默认临时目录（如 macOS 的 /var/folders）常不可写，Chromium
+    的进程单例初始化会失败；除 TMP/TEMP/TMPDIR 外，macOS 版 Chromium 还读取
+    MAC_CHROMIUM_TMPDIR，必须一并设置。
+    """
+    os.makedirs(tmp_dir, exist_ok=True)
+    for key in ("TMP", "TEMP", "TMPDIR", "MAC_CHROMIUM_TMPDIR"):
+        os.environ[key] = tmp_dir
 
 
 class BrowserDriver:
     def __init__(self, tmp_dir: str, headless: bool = True, cdp_url: str | None = None):
         self.tmp_dir = tmp_dir
-        os.makedirs(tmp_dir, exist_ok=True)
-        # 默认 Temp 目录在受限环境里对 Node 驱动 mkdtemp 可能报 EPERM，改用受控目录
-        os.environ["TMP"] = tmp_dir
-        os.environ["TEMP"] = tmp_dir
-        os.environ["TMPDIR"] = tmp_dir
+        _apply_temp_env(tmp_dir)
         self._pw = sync_playwright().start()
         self._cdp_url = cdp_url
         # snapshot 时保存 aria ref；导航后失效。动作用 get_by_ref 惰性重解析，不持有 ElementHandle。
@@ -146,7 +168,25 @@ class BrowserDriver:
                 pages = self._browser.contexts[0].pages if self._browser.contexts else []
                 self._page = pages[0] if pages else self._browser.new_page()
             else:
-                self._browser = self._pw.chromium.launch(executable_path=find_browser(), headless=headless)
+                exe = None
+                try:
+                    exe = find_browser()
+                except FileNotFoundError:
+                    exe = None  # 系统没装浏览器：回退 Playwright 自带 Chromium
+                try:
+                    if exe:
+                        self._browser = self._pw.chromium.launch(executable_path=exe, headless=headless)
+                    else:
+                        self._browser = self._pw.chromium.launch(headless=headless)
+                except Exception as e:  # noqa: BLE001
+                    if exe is None:
+                        raise RuntimeError(
+                            "未找到系统 Edge/Chrome，且 Playwright 自带 Chromium 不可用。"
+                            "请设置环境变量 UUC_BROWSER_PATH，或执行 "
+                            "`python -m playwright install chromium` 安装。"
+                            f" 原始错误: {e}"
+                        ) from e
+                    raise
                 self._page = self._browser.new_page()
         except Exception:
             # 启动/连接失败时 stop 掉已启动的 Playwright driver，避免 node 子进程泄漏
