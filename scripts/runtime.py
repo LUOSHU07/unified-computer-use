@@ -6,9 +6,12 @@
 """
 from __future__ import annotations
 
+import os
+
 from protocol import Action, Observation
 from drivers.browser import BrowserDriver
 from drivers.desktop import DesktopDriver
+from drivers.guard import destructive_keyword
 from human import HumanInTheLoop
 from control import ControlChannel
 
@@ -97,9 +100,67 @@ class UnifiedRuntime:
             self._borrow_authorized = True
         return drv.attach_page(url, tab_id=tab_id, prefer_borrow=prefer_borrow)
 
+    def _raise_if_stopped(self) -> None:
+        """人工 `ucu stop` 后拒绝所有新动作，直到 `ucu handoff --to agent` 交还。"""
+        fn = getattr(getattr(self, "control", None), "stop_requested", None)
+        if not callable(fn):
+            return
+        try:
+            stopped = fn()
+        except Exception:  # noqa: BLE001 — 状态读取失败不在此处拦截
+            return
+        if stopped is True:
+            raise PermissionError(
+                "人工已停止（ucu stop）：等人工 `ucu handoff --to agent` 交还后再继续"
+            )
+
+    def _driver_for_label(self, a: Action):
+        driver = a.meta.get("driver")
+        if driver == "desktop":
+            return self.desktop
+        if driver == "bsk":
+            return self._bsk_driver()
+        return self.browser
+
+    def _confirm_destructive(self, a: Action) -> None:
+        """高危动作运行时强制人工门（借鉴 Skydive：不可逆动作前先复核/批准）。
+
+        click 目标的可读名称命中高风险词时，动作不下发，先经 request_help 文件门
+        等人工 `ucu answer --decision approve`；拒绝或超时 fail-closed。
+        宿主机可用环境变量 UUC_DANGER_GATE=0 关闭这道门。
+        """
+        if os.environ.get("UUC_DANGER_GATE", "1").strip() == "0":
+            return
+        try:
+            drv = self._driver_for_label(a)
+            fn = getattr(drv, "label_of", None)
+            label = fn(a.target) if callable(fn) else (a.target or "")
+        except Exception:  # noqa: BLE001 — 拿不到名称时交给后续派发报错
+            label = a.target or ""
+        if not isinstance(label, str):
+            label = ""
+        kw = destructive_keyword(label)
+        if not kw:
+            return
+        try:
+            self.human.execute(Action(
+                type="request_help",
+                target=label,
+                value=(f"高危动作待人工批准：click「{label}」（命中高风险词「{kw}」）；"
+                       f"批准后才真正执行"),
+                meta={"timeout": float(a.meta.get("confirm_timeout", 300))},
+            ))
+        except Exception as e:  # noqa: BLE001 — 拒绝/超时：fail-closed，不点击
+            raise PermissionError(
+                f"高危动作未获人工批准，已拒绝 click「{label}」：{type(e).__name__}: {e}"
+            ) from e
+
     def execute(self, a: Action) -> Observation:
         if a.type in _HUMAN_TYPES:
             return self.human.execute(a)
+        self._raise_if_stopped()
+        if a.type == "click":
+            self._confirm_destructive(a)
         driver = a.meta.get("driver")
         if driver == "desktop":
             return self.desktop.execute(a)

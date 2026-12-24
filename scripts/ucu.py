@@ -76,6 +76,14 @@ def _cmd_run(args) -> int:
                 d["meta"] = m
             m["driver"] = args.driver
         a = action_from_dict(d)
+        if getattr(args, "dry_run", False):
+            from protocol import Observation, action_to_dict
+            obs = Observation(
+                kind="text",
+                text=f"dry-run: 未执行 {a.type}（只校验并回显动作）",
+                meta={"dry_run": True, "action": action_to_dict(a)},
+            )
+            return _emit_ok(observation_to_dict(obs))
         rt = UnifiedRuntime(work_dir=args.workdir, headless=not args.headed, cdp_url=args.cdp_url)
         try:
             obs = rt.execute(a)
@@ -160,6 +168,19 @@ def _cmd_handoff(args) -> int:
     ch.handoff(args.to, note=args.note or "")
     print(json.dumps({"ok": True, "controller": args.to}, ensure_ascii=False))
     return 0
+
+
+def _cmd_stop(args) -> int:
+    """人工立即停止：置 stop 标志，未决的人工门等待立刻结束，后续动作被拒。"""
+    from control import ControlChannel
+    try:
+        ch = ControlChannel(args.workdir)
+        ch.request_stop(note=args.note or "")
+        print(json.dumps({"ok": True, "stop": True, "controller": "human"},
+                         ensure_ascii=False))
+        return 0
+    except Exception as e:
+        return _emit_err(e)
 
 
 def _cmd_session(args) -> int:
@@ -255,6 +276,7 @@ def main(argv=None) -> int:
     r.add_argument("--headed", action="store_true", help="有头模式（默认无头）")
     r.add_argument("--cdp", dest="cdp_url", default=None, help="接管已运行浏览器的 CDP 地址，如 http://localhost:9222")
     r.add_argument("--json", dest="json_str", default=None, help="动作 JSON 字符串")
+    r.add_argument("--dry-run", action="store_true", help="演练：只校验并回显动作，不派发")
     r.add_argument("file", nargs="?", default=None, help="动作 JSON 文件路径")
 
     s = sub.add_parser("serve", help="启动常驻 daemon")
@@ -291,6 +313,10 @@ def main(argv=None) -> int:
     h.add_argument("--to", required=True, choices=["human", "agent"])
     h.add_argument("--note", default="", help="交还时给 agent 的说明")
 
+    st = sub.add_parser("stop", help="人工立即停止（终止当前人工门等待，拒后续动作）；`handoff --to agent` 后恢复")
+    st.add_argument("--workdir", default=_default_workdir())
+    st.add_argument("--note", default="", help="停止原因（给 agent）")
+
     sub.add_parser("doctor", help="依赖自检")
     sub.add_parser("version", help="打印版本")
 
@@ -309,6 +335,8 @@ def main(argv=None) -> int:
         return _cmd_session(args)
     if args.cmd == "handoff":
         return _cmd_handoff(args)
+    if args.cmd == "stop":
+        return _cmd_stop(args)
     if args.cmd == "doctor":
         return _cmd_doctor(args)
     if args.cmd == "version":

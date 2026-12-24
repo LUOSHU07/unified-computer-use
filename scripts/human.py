@@ -80,6 +80,18 @@ class HumanInTheLoop:
               file=sys.stderr, flush=True)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            # 人工 `ucu stop` 时立即结束等待（借鉴 Skydive：随时可中断）
+            if self.control is not None:
+                stop_fn = getattr(self.control, "stop_requested", None)
+                if callable(stop_fn):
+                    try:
+                        stopped = stop_fn()
+                    except Exception:  # noqa: BLE001 — 控制权文件读失败不阻塞本门
+                        stopped = False
+                    if stopped is True:
+                        raise PermissionError(
+                            f"人工已停止（ucu stop）: {a.target or a.value or ''}"
+                        )
             res = self._read_response(id)
             if res is not None:
                 decision = res.get("decision", "")

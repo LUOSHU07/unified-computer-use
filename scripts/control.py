@@ -42,17 +42,31 @@ class ControlChannel:
             data = {"controller": "agent", "note": "", "since": ""}
         return data
 
-    def handoff(self, to: str, note: str = "") -> None:
-        if to not in ("agent", "human"):
-            raise ValueError(f"未知控制方: {to}")
-        data = {"controller": to, "note": note or "",
-                "since": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    def _write(self, data: dict) -> None:
         # 临时名带 pid+uuid：双方并发写同一 control.json 时各自用独立临时文件，
         # 再由 os.replace 原子落盘，避免固定共享临时名互相截断。
         tmp = f"{self.path}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
         os.replace(tmp, self.path)  # 原子落盘
+
+    def handoff(self, to: str, note: str = "") -> None:
+        if to not in ("agent", "human"):
+            raise ValueError(f"未知控制方: {to}")
+        self._write({"controller": to, "note": note or "", "stop": False,
+                     "since": time.strftime("%Y-%m-%dT%H:%M:%S")})
+
+    def request_stop(self, note: str = "") -> None:
+        """人工要求立即停止（`ucu stop`）：置 stop 标志并接管控制权。
+
+        运行中的人工门等待会立刻以 PermissionError 结束，之后所有新动作也被拒绝，
+        直到人工 `ucu handoff --to agent` 交还（stop 标志随之清除）。
+        """
+        self._write({"controller": "human", "note": note or "人工要求停止", "stop": True,
+                     "since": time.strftime("%Y-%m-%dT%H:%M:%S")})
+
+    def stop_requested(self) -> bool:
+        return bool(self._read().get("stop"))
 
     def state(self) -> str:
         return self._read()["controller"]
@@ -62,11 +76,16 @@ class ControlChannel:
 
         - 当前已是 agent：立即返回 (False, "")。
         - 当前是 human：轮询直到交还或超时；超时抛 TimeoutError（fail-closed）。
+        - 人工 `ucu stop` 后立即抛 PermissionError，不再空等。
         """
         deadline = time.monotonic() + timeout
         waited = False
         while True:
             data = self._read()
+            if data.get("stop"):
+                raise PermissionError(
+                    "人工已停止（ucu stop）：等人工 `ucu handoff --to agent` 交还后再继续"
+                )
             if data["controller"] == "agent":
                 return waited, data.get("note", "") or ""
             waited = True

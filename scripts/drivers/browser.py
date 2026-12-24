@@ -12,7 +12,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from drivers.guard import assert_safe
+from drivers.guard import StaleSnapshotError, assert_safe
 from protocol import Action, Observation, Ref
 
 _SELECTOR = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="checkbox"]'
@@ -223,6 +223,71 @@ class BrowserDriver:
         self._clear_refs()
         self._snapshot_cache = None
 
+    # ---- 画面版本 / 高危动作标签（借鉴 Skydive：动作必须绑定它所依据的画面）----
+    def _live_signature(self, limit: int | None = None) -> tuple:
+        """实时 aria 可动作树签名（与 _snapshot 的 signature 同构）。"""
+        snap = self._page.aria_snapshot(mode="ai")
+        lim = int(limit if limit is not None else 40)
+        parsed = [t for t in self._parse_aria(snap) if t[1] in _ACTIONABLE_ROLES][:lim]
+        return tuple((role, name) for _, role, name in parsed)
+
+    def _verify_version(self, a: Action) -> None:
+        """动作带 meta.version 时，校验它仍对应最近一次 snapshot 且页面未变。
+
+        Skydive 式约束：过期画面不得授权输入。未带 version 时保持原行为。
+        """
+        want = a.meta.get("version")
+        if not want:
+            return
+        cache = self._snapshot_cache
+        if not cache or want != cache["version"]:
+            now = cache["version"] if cache else "无"
+            raise StaleSnapshotError(
+                f"version={want} 不是最近一次 snapshot 的 version（当前 {now}）；"
+                f"请重新 snapshot 并复用最新 @eN"
+            )
+        try:
+            live = self._live_signature(cache.get("limit"))
+        except Exception:  # noqa: BLE001 — 取不到实时树时不做 stale 判定
+            return
+        if live != cache["signature"]:
+            new_version = hashlib.sha256(repr(live).encode("utf-8")).hexdigest()[:12]
+            raise StaleSnapshotError(
+                f"页面自 snapshot（version={want}）后已变化，旧引用可能指向别处；"
+                f"请重新 snapshot（当前可动作树 version={new_version}）"
+            )
+
+    def _ui_state(self) -> tuple:
+        """页面级状态指纹（url/title/aria 全文哈希），用于动作前后的 changed 回执。"""
+        try:
+            snap = self._page.aria_snapshot(mode="ai")
+        except Exception:  # noqa: BLE001
+            snap = ""
+        try:
+            meta = (self._page.url, self._page.title())
+        except Exception:  # noqa: BLE001
+            meta = ("", "")
+        sig = hashlib.sha256(snap.encode("utf-8")).hexdigest()[:12]
+        return (*meta, sig)
+
+    def label_of(self, target: str | None) -> str:
+        """目标的可读名称（供运行时高危动作门判定）。"""
+        if not target:
+            return ""
+        if target.startswith("@e"):
+            try:
+                idx = int(target[2:]) - 1
+            except ValueError:
+                return ""
+            cache = self._snapshot_cache
+            if cache and 0 <= idx < len(cache["signature"]):
+                return cache["signature"][idx][1] or ""
+            return ""
+        m = _ROLE_TARGET.match(target)
+        if m:
+            return m.group(2) or ""
+        return target
+
     def _navigate(self, a: Action) -> Observation:
         assert_safe(a.target)  # 导航前过护栏：广告/引流域命中即拒绝（与 bsk 一致）
         self._page.goto(a.target, timeout=30000)
@@ -245,20 +310,29 @@ class BrowserDriver:
             pass  # count 本身失败（如页面导航中）时交给 click/fill 的正常等待逻辑
 
     def _click(self, a: Action) -> Observation:
+        self._verify_version(a)
         loc = self._resolve(a.target)
         self._ensure_attached(loc, a.target)
+        before = self._ui_state()
         loc.click()
-        return Observation(kind="text", text=f"clicked {a.target}")
+        obs = Observation(kind="text", text=f"clicked {a.target}")
+        obs.meta["changed"] = self._ui_state() != before
+        return obs
 
     def _fill(self, a: Action) -> Observation:
+        self._verify_version(a)
         loc = self._resolve(a.target)
         self._ensure_attached(loc, a.target)
+        before = self._ui_state()
         loc.fill(a.value or "")
-        return Observation(kind="text", text=f"filled {a.target}")
+        obs = Observation(kind="text", text=f"filled {a.target}")
+        obs.meta["changed"] = self._ui_state() != before
+        return obs
 
     def _read(self, a: Action) -> Observation:
         if not a.target:
             return Observation(kind="text", text=self._page.title())
+        self._verify_version(a)
         el = self._resolve(a.target)
         text = el.inner_text()  # detach 等错误照旧向外传播，不伪报空字符串
         if not text:
@@ -267,6 +341,10 @@ class BrowserDriver:
             try:
                 tag = el.evaluate("e => (e.tagName || '').toLowerCase()")
                 if tag in ("input", "textarea", "select"):
+                    typ = el.evaluate("e => (e.type || '').toLowerCase()")
+                    if typ == "password":
+                        # 密码框不读不发：只回掩码，不回传口令明文
+                        return Observation(kind="text", text="••••••", meta={"redacted": True})
                     text = el.input_value()
             except Exception:  # noqa: BLE001
                 pass
@@ -275,8 +353,12 @@ class BrowserDriver:
     def _press(self, a: Action) -> Observation:
         if not a.value:
             raise ValueError("press 需要 value，例如 Control+A 或 Enter")
+        self._verify_version(a)
+        before = self._ui_state()
         self._page.keyboard.press(a.value)
-        return Observation(kind="text", text=f"pressed {a.value}")
+        obs = Observation(kind="text", text=f"pressed {a.value}")
+        obs.meta["changed"] = self._ui_state() != before
+        return obs
 
     def _screenshot(self, a: Action) -> Observation:
         path = a.artifact or os.path.join(self.tmp_dir, "shot.png")
@@ -334,6 +416,7 @@ class BrowserDriver:
             "signature": signature,
             "version": version,
             "aria_refs": list(self._aria_refs),
+            "limit": limit,
         }
         meta = {"count": len(refs), "ref_scope": "snapshot", "version": version, "unchanged": False}
         if a.meta.get("include_yaml"):

@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 from protocol import Action, Observation, Ref
@@ -169,7 +170,12 @@ class DesktopDriver:
         baseline_windows = self._top_windows(class_name)
         before = {c.NativeWindowHandle for c in baseline_windows}
         baseline_pids = {c.ProcessId for c in baseline_windows}
-        self._process = subprocess.Popen([a.target, *args])
+        # 以临时目录为 cwd 启动应用：搜狗输入法等组件会在进程 cwd 下误建
+        # `%SystemDrive%/ProgramData/...` 目录，历史上曾污染仓库；需要时用 meta.cwd 覆盖。
+        cwd = a.meta.get("cwd") or tempfile.gettempdir()
+        if not os.path.isdir(cwd):
+            cwd = None
+        self._process = subprocess.Popen([a.target, *args], cwd=cwd)
         self._refs = {}
         launched_pids = {self._process.pid}
         deadline = time.monotonic() + 15
@@ -258,6 +264,20 @@ class DesktopDriver:
         if ctrl is None:
             raise ValueError(f"引用 {target} 已失效或不存在，请重新 snapshot")
         return ctrl
+
+    def label_of(self, target: str | None) -> str:
+        """目标的可读名称（供运行时高危动作门判定）。"""
+        if not target:
+            return ""
+        if target.startswith("@e"):
+            ctrl = self._refs.get(target)
+            if ctrl is None:
+                return ""
+            try:
+                return ctrl.Name or ""
+            except Exception:  # noqa: BLE001
+                return ""
+        return target
 
     def _by_target(self, target: str):
         if target.startswith("@e"):

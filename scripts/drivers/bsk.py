@@ -268,6 +268,15 @@ class BskDriver:
                 return (role, name)
         return None
 
+    def label_of(self, target: str | None) -> str:
+        """目标的可读名称（供运行时高危动作门判定）。"""
+        if not target:
+            return ""
+        if target.startswith("@e"):
+            ident = self._identity_of(target[1:])
+            return ident[1] if ident else ""
+        return target
+
     def _reanchor_params(self, params_json: str) -> str | None:
         """重新观察后，把 params 里的旧 ref 换成同名同角色的新 ref。
 

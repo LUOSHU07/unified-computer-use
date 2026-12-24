@@ -18,7 +18,42 @@
 from __future__ import annotations
 
 import os
+import re
 from urllib.parse import urlparse
+
+
+class UnsafeNavigationError(RuntimeError):
+    """导航目标命中安全护栏，动作未下发。"""
+
+
+class StaleSnapshotError(ValueError):
+    """动作携带的 version 与当前画面不一致（引用已过期），必须重新 snapshot。"""
+
+
+# 高危/不可逆动作的界面文案特征（中英）。命中只触发运行时人工确认门，不等于禁止。
+_DESTRUCTIVE_ZH: tuple[str, ...] = (
+    "清空", "清库", "清盘", "清除", "删除", "永久删除", "移除", "覆盖", "重置",
+    "格式化", "销毁", "注销", "停用", "提交", "发送", "支付", "付款", "下单",
+    "结账", "确认订单",
+)
+_DESTRUCTIVE_EN_RE = re.compile(
+    r"\b(?:delete|remove|erase|wipe|purge|truncate|overwrite|reset|format|destroy|"
+    r"deactivate|submit|send|pay|purchase|checkout|place order)\b",
+    re.IGNORECASE,
+)
+
+
+def destructive_keyword(label: str | None) -> str | None:
+    """返回界面文案中命中的高风险关键词；None 表示未命中。"""
+    if not label:
+        return None
+    text = str(label)
+    for kw in _DESTRUCTIVE_ZH:
+        if kw in text:
+            return kw
+    m = _DESTRUCTIVE_EN_RE.search(text)
+    return m.group(0).lower() if m else None
+
 
 # 广告投放/引流域：导航到这些域几乎只可能是被诱导（恶意广告、假下载页、跳转链）。
 # 后缀匹配，要求是真子域，避免 notdoubleclick.net 这类误伤。
@@ -44,10 +79,6 @@ UNSAFE_HOST_SUFFIXES: tuple[str, ...] = (
     "shorte.st",
     "linkvertise.com",
 )
-
-
-class UnsafeNavigationError(RuntimeError):
-    """导航目标命中安全护栏，动作未下发。"""
 
 
 def host_of(url: str) -> str:
