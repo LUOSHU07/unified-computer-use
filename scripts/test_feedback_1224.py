@@ -37,6 +37,8 @@ def test_browser_falls_back_to_bundled_chromium(monkeypatch, tmp_path):
     """系统没有 Edge/Chrome 时，用 Playwright 自带 Chromium（不带 executable_path）。"""
     from drivers import browser as bmod
 
+    env = dict(os.environ)
+    monkeypatch.setattr(os, "environ", env)  # 测后还原，避免污染后续用例
     launched = {}
 
     class _Page:
@@ -66,13 +68,14 @@ def test_browser_falls_back_to_bundled_chromium(monkeypatch, tmp_path):
     assert "executable_path" not in launched, "回退路径不应传 executable_path"
     assert launched.get("headless") is True
     assert isinstance(drv._page, _Page)
-    assert os.environ["MAC_CHROMIUM_TMPDIR"] == str(tmp_path / "tmp")
+    assert env["MAC_CHROMIUM_TMPDIR"] == str(tmp_path / "tmp")
 
 
 def test_browser_reports_actionable_error_when_bundled_missing(monkeypatch, tmp_path):
     """系统浏览器与自带 Chromium 都不可用时，报错要给出可执行的修复命令。"""
     from drivers import browser as bmod
 
+    monkeypatch.setattr(os, "environ", dict(os.environ))
     class _Chromium:
         def launch(self, **kwargs):
             raise RuntimeError("Executable doesn't exist")
