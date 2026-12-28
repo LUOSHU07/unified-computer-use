@@ -1,4 +1,4 @@
-# unified-computer-use
+﻿# unified-computer-use
 
 Unified local computer-use runtime: drive a browser (Edge/Chrome via Playwright) and Windows desktop apps (via UI Automation) through **one JSON Action/Observation protocol**, with human-in-the-loop primitives. It is a small execution layer, not a general-purpose computer-use model or enterprise RPA platform.
 
@@ -90,4 +90,4 @@ Three cheaper alternatives were measured and rejected on this platform: `PrintWi
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
+Mulan PSL v2 (木兰宽松许可证第 2 版) — see [`LICENSE`](LICENSE).
